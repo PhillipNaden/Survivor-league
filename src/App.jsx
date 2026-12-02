@@ -173,7 +173,8 @@ const FALLBACK_TEAMS = {
     { id: 'nrl-14', name: 'South Sydney Rabbitohs', short_code: 'SOU', league: 'NRL' },
     { id: 'nrl-15', name: 'St. George Illawarra Dragons', short_code: 'SGI', league: 'NRL' },
     { id: 'nrl-16', name: 'Sydney Roosters', short_code: 'SYR', league: 'NRL' },
-    { id: 'nrl-17', name: 'Wests Tigers', short_code: 'WST', league: 'NRL' }
+    { id: 'nrl-17', name: 'Wests Tigers', short_code: 'WST', league: 'NRL' },
+    { id: 'nrl-18', name: 'Perth Bears', short_code: 'PER', league: 'NRL' }
   ],
   AFL: [
     { id: 'afl-1', name: 'Adelaide Crows', short_code: 'ADE', league: 'AFL' },
@@ -266,13 +267,8 @@ function detectCurrentLeagueRound(sportCode, fixturesList) {
   return sportCode === 'EPL' ? 11 : 1;
 }
 
-const SPORTSDB_LEAGUE_IDS = {
-  EPL: '4328',
-  NRL: '4416',
-  AFL: '4456',
-};
-
 const TEAM_NAME_ALIASES = {
+  // NRL (18 clubs including Perth Bears)
   'brisbane broncos': 'BRI', 'broncos': 'BRI',
   'canberra raiders': 'CAN', 'raiders': 'CAN',
   'canterbury-bankstown bulldogs': 'CBY', 'canterbury bulldogs': 'CBY', 'bulldogs': 'CBY',
@@ -286,11 +282,13 @@ const TEAM_NAME_ALIASES = {
   'north queensland cowboys': 'NQL', 'cowboys': 'NQL',
   'parramatta eels': 'PAR', 'eels': 'PAR',
   'penrith panthers': 'PEN', 'panthers': 'PEN',
+  'perth bears': 'PER', 'bears': 'PER', 'western bears': 'PER',
   'south sydney rabbitohs': 'SOU', 'rabbitohs': 'SOU',
   'st. george illawarra dragons': 'SGI', 'st george illawarra dragons': 'SGI', 'dragons': 'SGI',
   'sydney roosters': 'SYR', 'roosters': 'SYR',
   'wests tigers': 'WST', 'tigers': 'WST',
 
+  // AFL (18 clubs including Squiggle short names)
   'adelaide crows': 'ADE', 'adelaide': 'ADE',
   'brisbane lions': 'BRL', 'brisbane': 'BRL',
   'carlton blues': 'CAR', 'carlton': 'CAR',
@@ -299,7 +297,7 @@ const TEAM_NAME_ALIASES = {
   'fremantle dockers': 'FRE', 'fremantle': 'FRE',
   'geelong cats': 'GEE', 'geelong': 'GEE',
   'gold coast suns': 'GCS', 'gold coast': 'GCS',
-  'gws giants': 'GWS', 'greater western sydney giants': 'GWS', 'gws': 'GWS',
+  'gws giants': 'GWS', 'greater western sydney giants': 'GWS', 'greater western sydney': 'GWS', 'gws': 'GWS',
   'hawthorn hawks': 'HAW', 'hawthorn': 'HAW',
   'melbourne demons': 'MEL', 'melbourne': 'MEL',
   'north melbourne kangaroos': 'NTH', 'north melbourne': 'NTH',
@@ -310,12 +308,13 @@ const TEAM_NAME_ALIASES = {
   'west coast eagles': 'WCE', 'west coast': 'WCE',
   'western bulldogs': 'WBD', 'footscray': 'WBD',
 
+  // EPL
   'afc bournemouth': 'BOU', 'bournemouth': 'BOU', 'bou': 'BOU',
   'arsenal': 'ARS', 'arsenal fc': 'ARS', 'ars': 'ARS',
   'aston villa': 'AVL', 'aston villa fc': 'AVL', 'avl': 'AVL',
   'brentford': 'BRE', 'brentford fc': 'BRE', 'bre': 'BRE',
   'brighton & hove albion': 'BHA', 'brighton and hove albion': 'BHA',
-  'brighton & hove albion fc': 'BHA', 'brighton hove': 'BHA', 'brighton': 'BHA', 'bha': 'BHA',
+  'brighton & hove albion fc': 'BHA', 'brighton hove albion': 'BHA', 'brighton': 'BHA', 'bha': 'BHA',
   'burnley': 'BUR', 'burnley fc': 'BUR', 'bur': 'BUR',
   'chelsea': 'CHE', 'chelsea fc': 'CHE', 'che': 'CHE',
   'coventry city': 'COV', 'coventry city fc': 'COV', 'coventry': 'COV', 'cov': 'COV',
@@ -875,7 +874,6 @@ export default function App() {
               }
             }
           } else {
-            // Team lost or drew without Draw Shield -> mark pick as loss and deduct 1 life
             const { error: lossErr } = await supabase
               .from('picks')
               .update({ status: 'loss', life_deducted: true })
@@ -1017,7 +1015,7 @@ export default function App() {
   };
 
   // =========================================================================
-  // OFFICIAL FIXTURES & RESULTS SYNC (EPL + NRL + AFL)
+  // OFFICIAL FIXTURES & RESULTS SYNC (EPL + NRL + AFL Serverless Proxies)
   // =========================================================================
   const syncLiveFixtures = async (sportOverride, teamsOverride, silent = false) => {
     const sportCode = sportOverride || activeEntry?.league || 'EPL';
@@ -1032,117 +1030,66 @@ export default function App() {
     }
 
     try {
+      const endpointBySport = {
+        EPL: '/api/epl-fixtures',
+        AFL: `/api/afl-fixtures?year=${encodeURIComponent(seasonInfo.label)}`,
+        NRL: `/api/nrl-fixtures?season=${encodeURIComponent(seasonInfo.label)}`
+      };
+
+      const proxyUrl = endpointBySport[sportCode];
+      if (!proxyUrl) return null;
+
+      const proxyRes = await fetch(proxyUrl);
+      const proxyJson = await proxyRes.json();
+
+      if (!proxyRes.ok || proxyJson?.ok === false) {
+        if (!silent) {
+          setStatusMessage(
+            `${sportCode} Sync Error: ${proxyJson?.error || `HTTP ${proxyRes.status}`}`
+          );
+        }
+        return null;
+      }
+
       const rowsMap = new Map();
 
-      if (sportCode === 'EPL') {
-        const proxyRes = await fetch('/api/epl-fixtures');
-        const proxyJson = await proxyRes.json();
+      (proxyJson.fixtures || []).forEach((m) => {
+        const roundNum = Number(m.round_number);
+        if (!roundNum || !m.kickoff_utc) return;
 
-        if (!proxyRes.ok || proxyJson?.ok === false) {
-          if (!silent) {
-            setStatusMessage(
-              `EPL Sync Error: ${proxyJson?.error || `HTTP ${proxyRes.status}`}`
-            );
-          }
-          return null;
+        const homeCode =
+          resolveTeamShortCode(m.home_name, activeTeamsList) ||
+          resolveTeamShortCode(m.home_short, activeTeamsList) ||
+          resolveTeamShortCode(m.home_tla, activeTeamsList);
+        const awayCode =
+          resolveTeamShortCode(m.away_name, activeTeamsList) ||
+          resolveTeamShortCode(m.away_short, activeTeamsList) ||
+          resolveTeamShortCode(m.away_tla, activeTeamsList);
+
+        if (!homeCode || !awayCode || homeCode === awayCode) return;
+
+        const parsed = new Date(m.kickoff_utc);
+        if (isNaN(parsed.getTime())) return;
+
+        const isFinished = m.status === 'FINISHED';
+        const isDraw = Boolean(m.is_draw) || (isFinished && m.winner_side === 'DRAW');
+        let winnerShortCode = null;
+        if (isFinished && !isDraw) {
+          if (m.winner_side === 'HOME_TEAM') winnerShortCode = homeCode;
+          if (m.winner_side === 'AWAY_TEAM') winnerShortCode = awayCode;
         }
 
-        (proxyJson.fixtures || []).forEach((m) => {
-          const roundNum = Number(m.round_number);
-          if (!roundNum || !m.kickoff_utc) return;
-
-          const homeCode =
-            resolveTeamShortCode(m.home_name, activeTeamsList) ||
-            resolveTeamShortCode(m.home_short, activeTeamsList) ||
-            resolveTeamShortCode(m.home_tla, activeTeamsList);
-          const awayCode =
-            resolveTeamShortCode(m.away_name, activeTeamsList) ||
-            resolveTeamShortCode(m.away_short, activeTeamsList) ||
-            resolveTeamShortCode(m.away_tla, activeTeamsList);
-
-          if (!homeCode || !awayCode || homeCode === awayCode) return;
-
-          const parsed = new Date(m.kickoff_utc);
-          if (isNaN(parsed.getTime())) return;
-
-          const isFinished = m.status === 'FINISHED';
-          const isDraw = Boolean(m.is_draw) || (isFinished && m.winner_side === 'DRAW');
-          let winnerShortCode = null;
-          if (isFinished && !isDraw) {
-            if (m.winner_side === 'HOME_TEAM') winnerShortCode = homeCode;
-            if (m.winner_side === 'AWAY_TEAM') winnerShortCode = awayCode;
-          }
-
-          rowsMap.set(`${sportCode}-${roundNum}-${homeCode}`, {
-            sport: sportCode,
-            round_number: roundNum,
-            home_short_code: homeCode,
-            away_short_code: awayCode,
-            kickoff_utc: parsed.toISOString(),
-            status: isFinished ? 'FINISHED' : 'SCHEDULED',
-            winner_short_code: winnerShortCode,
-            is_draw: isDraw
-          });
+        rowsMap.set(`${sportCode}-${roundNum}-${homeCode}`, {
+          sport: sportCode,
+          round_number: roundNum,
+          home_short_code: homeCode,
+          away_short_code: awayCode,
+          kickoff_utc: parsed.toISOString(),
+          status: isFinished ? 'FINISHED' : 'SCHEDULED',
+          winner_short_code: winnerShortCode,
+          is_draw: isDraw
         });
-      }
-
-      // NRL & AFL via TheSportsDB (extracts both fixtures and completed scores/winners)
-      const leagueId = SPORTSDB_LEAGUE_IDS[sportCode];
-      if (leagueId && rowsMap.size === 0 && sportCode !== 'EPL') {
-        const tsdbUrl = `https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${leagueId}&s=${seasonInfo.sportsDbSeason}`;
-        const res = await fetch(tsdbUrl);
-        if (res.ok) {
-          const json = await res.json();
-          const events = json?.events || [];
-
-          events.forEach((ev) => {
-            const roundNum = Number(ev.intRound);
-            if (!roundNum || isNaN(roundNum)) return;
-
-            const homeCode = resolveTeamShortCode(ev.strHomeTeam, activeTeamsList);
-            const awayCode = resolveTeamShortCode(ev.strAwayTeam, activeTeamsList);
-            if (!homeCode || !awayCode || homeCode === awayCode) return;
-
-            let kickoffISO = null;
-            if (ev.strTimestamp) {
-              const parsed = new Date(
-                ev.strTimestamp.endsWith('Z') ? ev.strTimestamp : `${ev.strTimestamp}Z`
-              );
-              if (!isNaN(parsed.getTime())) kickoffISO = parsed.toISOString();
-            } else if (ev.dateEvent) {
-              const timePart = (ev.strTime || '15:00:00').slice(0, 8);
-              const parsed = new Date(`${ev.dateEvent}T${timePart}Z`);
-              if (!isNaN(parsed.getTime())) kickoffISO = parsed.toISOString();
-            }
-
-            if (!kickoffISO) return;
-
-            const homeScore = ev.intHomeScore !== null && ev.intHomeScore !== '' ? Number(ev.intHomeScore) : null;
-            const awayScore = ev.intAwayScore !== null && ev.intAwayScore !== '' ? Number(ev.intAwayScore) : null;
-            const isFinished =
-              (ev.strStatus === 'Match Finished' || ev.strStatus === 'FT') &&
-              homeScore !== null &&
-              awayScore !== null;
-
-            const isDraw = isFinished && homeScore === awayScore;
-            let winnerShortCode = null;
-            if (isFinished && !isDraw) {
-              winnerShortCode = homeScore > awayScore ? homeCode : awayCode;
-            }
-
-            rowsMap.set(`${sportCode}-${roundNum}-${homeCode}`, {
-              sport: sportCode,
-              round_number: roundNum,
-              home_short_code: homeCode,
-              away_short_code: awayCode,
-              kickoff_utc: kickoffISO,
-              status: isFinished ? 'FINISHED' : 'SCHEDULED',
-              winner_short_code: winnerShortCode,
-              is_draw: isDraw
-            });
-          });
-        }
-      }
+      });
 
       const upsertRows = Array.from(rowsMap.values());
 
@@ -1177,7 +1124,7 @@ export default function App() {
 
       if (!silent) {
         setStatusMessage(
-          `Synced ${upsertRows.length} official ${sportCode} fixtures & match results!`
+          `Synced ${upsertRows.length} official ${sportCode} ${seasonInfo.label} fixtures & results!`
         );
       }
 
@@ -1402,7 +1349,7 @@ export default function App() {
     setAuthSuccess('');
   };
 
-  // Load Teams, Fixtures, Standings & Picks immediately (auto-seeding teams if needed so UUIDs match)
+  // Load Teams, Fixtures, Standings & Picks immediately
   useEffect(() => {
     if (!activeEntry) return;
     let cancelled = false;
@@ -1426,7 +1373,6 @@ export default function App() {
             ? teamsRes.data
             : [];
 
-        // Ensure real database UUIDs exist for teams so picks & auto-picks never fail
         if (resolvedTeams.length === 0 && FALLBACK_TEAMS[sportCode]) {
           const seedRows = FALLBACK_TEAMS[sportCode].map((t) => ({
             name: t.name,
@@ -1633,7 +1579,6 @@ export default function App() {
           return;
         }
 
-        // Refund Draw Shield if one was attached to the cleared pick
         if (hadDrawShield && myMemberRow?.id) {
           await supabase
             .from('league_members')
@@ -2652,7 +2597,7 @@ export default function App() {
                     {activeEntry.compName || `${activeEntry.league} Solo`}
                   </span>
                   <span>
-                    • {activeEntry.league} {activeEntry.season}
+                    - {activeEntry.league} {activeEntry.season}
                   </span>
                   {isEplWildcardLeague && (
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300 text-[10px]">
@@ -2754,7 +2699,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS (HOME vs AWAY)
+                TAB 1: HEAD-TO-HEAD MATCHUPS (Green = Correct, Red = Wrong)
             =============================================================== */}
             {activeTab === 'picks' && (
               <>
@@ -2920,11 +2865,40 @@ export default function App() {
                       const gameStarted = nowTick >= kickoffUTC.getTime();
                       const roundLocked = isCurrentRoundLocked || gameStarted;
 
+                      // Determine if player's pick in this match won (green) or lost (red)
+                      const pickStatus = activeRoundPick?.status;
+                      const homePickWon =
+                        homeSelectedHere &&
+                        (pickStatus === 'win' ||
+                          (isFinished &&
+                            ((!isDraw && winnerShortCode === home.short_code) ||
+                              (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
+                      const homePickLost =
+                        homeSelectedHere &&
+                        (pickStatus === 'loss' || (isFinished && !homePickWon));
+
+                      const awayPickWon =
+                        awaySelectedHere &&
+                        (pickStatus === 'win' ||
+                          (isFinished &&
+                            ((!isDraw && winnerShortCode === away.short_code) ||
+                              (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
+                      const awayPickLost =
+                        awaySelectedHere &&
+                        (pickStatus === 'loss' || (isFinished && !awayPickWon));
+
+                      const cardWon = homePickWon || awayPickWon;
+                      const cardLost = homePickLost || awayPickLost;
+
                       return (
                         <div
                           key={match.id}
                           className={`bg-slate-900 border rounded-xl overflow-hidden transition w-full min-w-0 ${
-                            homeSelectedHere || awaySelectedHere
+                            cardWon
+                              ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-lg'
+                              : cardLost
+                              ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
+                              : homeSelectedHere || awaySelectedHere
                               ? 'border-blue-500/80 ring-1 ring-blue-500/40 shadow-lg'
                               : 'border-slate-800'
                           }`}
@@ -2943,7 +2917,11 @@ export default function App() {
                                 handleSelectTeam(home, `vs ${away.short_code} (Home)`)
                               }
                               className={`p-2.5 sm:p-3 flex items-center gap-2 text-left transition min-w-0 ${
-                                homeSelectedHere
+                                homePickWon
+                                  ? 'bg-emerald-950/90 text-white'
+                                  : homePickLost
+                                  ? 'bg-rose-950/90 text-white'
+                                  : homeSelectedHere
                                   ? 'bg-blue-950/90 text-white'
                                   : homeUsedElsewhere
                                   ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
@@ -2972,9 +2950,13 @@ export default function App() {
                                   <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                     Home
                                   </span>
-                                  {homeSelectedHere && (
+                                  {homePickWon ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  ) : homePickLost ? (
+                                    <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
+                                  ) : homeSelectedHere ? (
                                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                  )}
+                                  ) : null}
                                   {isFinished && winnerShortCode === home.short_code && (
                                     <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
                                       WIN
@@ -2985,7 +2967,15 @@ export default function App() {
                                   {home.name}
                                 </div>
                                 <div className="text-[10px] font-semibold mt-0.5 truncate">
-                                  {homeSelectedHere ? (
+                                  {homePickWon ? (
+                                    <span className="text-emerald-300 font-black uppercase">
+                                      Correct ✓
+                                    </span>
+                                  ) : homePickLost ? (
+                                    <span className="text-rose-300 font-black uppercase">
+                                      Wrong ✕
+                                    </span>
+                                  ) : homeSelectedHere ? (
                                     <span className="text-blue-400">
                                       {roundLocked ? 'Locked In' : 'Selected'}
                                     </span>
@@ -3020,7 +3010,11 @@ export default function App() {
                                 handleSelectTeam(away, `@ ${home.short_code} (Away)`)
                               }
                               className={`p-2.5 sm:p-3 flex items-center justify-end gap-2 text-right transition min-w-0 ${
-                                awaySelectedHere
+                                awayPickWon
+                                  ? 'bg-emerald-950/90 text-white'
+                                  : awayPickLost
+                                  ? 'bg-rose-950/90 text-white'
+                                  : awaySelectedHere
                                   ? 'bg-blue-950/90 text-white'
                                   : awayUsedElsewhere
                                   ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
@@ -3036,9 +3030,13 @@ export default function App() {
                                       WIN
                                     </span>
                                   )}
-                                  {awaySelectedHere && (
+                                  {awayPickWon ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  ) : awayPickLost ? (
+                                    <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
+                                  ) : awaySelectedHere ? (
                                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                  )}
+                                  ) : null}
                                   <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                     Away
                                   </span>
@@ -3047,7 +3045,15 @@ export default function App() {
                                   {away.name}
                                 </div>
                                 <div className="text-[10px] font-semibold mt-0.5 truncate">
-                                  {awaySelectedHere ? (
+                                  {awayPickWon ? (
+                                    <span className="text-emerald-300 font-black uppercase">
+                                      Correct ✓
+                                    </span>
+                                  ) : awayPickLost ? (
+                                    <span className="text-rose-300 font-black uppercase">
+                                      Wrong ✕
+                                    </span>
+                                  ) : awaySelectedHere ? (
                                     <span className="text-blue-400">
                                       {roundLocked ? 'Locked In' : 'Selected'}
                                     </span>
@@ -3079,8 +3085,16 @@ export default function App() {
                           </div>
 
                           {/* Bottom Footer Bar: Local Date & Time OR Final Result */}
-                          <div className="px-3 py-1.5 bg-slate-950/80 border-t border-slate-800/80 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                            <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                          <div
+                            className={`px-3 py-1.5 border-t flex items-center justify-center gap-1.5 text-[11px] ${
+                              cardWon
+                                ? 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200 font-bold'
+                                : cardLost
+                                ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
+                                : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
+                            }`}
+                          >
+                            <Clock className="w-3 h-3 opacity-75 shrink-0" />
                             <span>
                               {isFinished
                                 ? isDraw
@@ -3120,7 +3134,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS & LEAGUE TIPS (Hearts + Red Crosses)
+                TAB 2: STANDINGS & LEAGUE TIPS (Green = Correct, Red = Wrong)
             =============================================================== */}
             {activeTab === 'standings' && (
               <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl w-full min-w-0">
@@ -3134,7 +3148,7 @@ export default function App() {
                         {activeEntry.compName || `${activeEntry.league} Solo`} — Standings
                       </h2>
                       <p className="text-xs text-slate-400">
-                        Swipe table sideways to view all rounds • Hearts = lives left, crosses = lives lost
+                        Green = correct pick • Red = wrong pick • Swipe sideways for all rounds
                       </p>
                     </div>
                   </div>
@@ -3167,7 +3181,7 @@ export default function App() {
                                   setStatusMessage('');
                                 }}
                                 title={`Jump to Round ${rNum} (${getRoundBracketLabel(rNum)})`}
-                                className={`py-2.5 px-2.5 text-center min-w-[92px] sm:min-w-[105px] cursor-pointer transition hover:text-white ${
+                                className={`py-2.5 px-2.5 text-center min-w-[96px] sm:min-w-[110px] cursor-pointer transition hover:text-white ${
                                   rNum === Number(currentRound)
                                     ? 'text-blue-400 bg-blue-950/30 border-b-2 border-blue-500'
                                     : ''
@@ -3209,7 +3223,7 @@ export default function App() {
                               key={member.id}
                               className={
                                 isEliminated
-                                  ? 'opacity-55 bg-rose-950/10'
+                                  ? 'opacity-65 bg-rose-950/10'
                                   : isMe
                                   ? 'bg-blue-950/15'
                                   : 'hover:bg-slate-800/30'
@@ -3279,17 +3293,19 @@ export default function App() {
                                     ) : (
                                       <div
                                         title={
-                                          pick.status === 'auto_pick'
+                                          pick.status === 'win'
+                                            ? 'Correct Tip'
+                                            : pick.status === 'loss'
+                                            ? 'Wrong Tip — 1 Life Lost'
+                                            : pick.status === 'auto_pick'
                                             ? 'Auto-assigned random available club at kickoff'
-                                            : pick.draw_shield_used
-                                            ? 'Draw Shield Activated'
                                             : undefined
                                         }
-                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-bold ${
+                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-bold shadow-xs ${
                                           pick.status === 'win'
-                                            ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
+                                            ? 'bg-emerald-600/35 border-emerald-400 text-emerald-100'
                                             : pick.status === 'loss'
-                                            ? 'bg-rose-950/70 border-rose-500/50 text-rose-300 line-through'
+                                            ? 'bg-rose-600/35 border-rose-400 text-rose-100'
                                             : pick.status === 'auto_pick'
                                             ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
                                             : 'bg-slate-800 border-slate-700 text-white'
@@ -3306,8 +3322,14 @@ export default function App() {
                                         <span>
                                           {pick.teams?.short_code || pick.teams?.name || 'Team'}
                                         </span>
+                                        {pick.status === 'win' && (
+                                          <CheckCircle2 className="w-3 h-3 text-emerald-300 shrink-0" />
+                                        )}
+                                        {pick.status === 'loss' && (
+                                          <X className="w-3 h-3 text-rose-300 stroke-[3] shrink-0" />
+                                        )}
                                         {pick.draw_shield_used && (
-                                          <Shield className="w-3 h-3 text-sky-400 shrink-0" />
+                                          <Shield className="w-3 h-3 text-sky-300 shrink-0" />
                                         )}
                                         {pick.status === 'auto_pick' && (
                                           <span className="text-[9px] uppercase text-amber-400">
@@ -3478,7 +3500,7 @@ export default function App() {
                     <strong className="text-white">Never Repeat a Team:</strong> Once you use a club in any round, that club is burned for the rest of the season—you cannot pick them again.
                   </li>
                   <li>
-                    <strong className="text-white">Lives & Red Crosses:</strong> Everyone starts with 1, 2, or 3 red hearts. If your tipped team loses or draws, 1 heart turns into a red cross (<span className="text-rose-400 font-bold">✕</span>). Lose all your hearts and you are eliminated (<span className="text-rose-400 font-bold">OUT</span>).
+                    <strong className="text-white">Lives & Red Crosses:</strong> Everyone starts with 1, 2, or 3 red hearts. Correct picks highlight <span className="text-emerald-300 font-bold">green</span>; if your tipped team loses or draws, your pick highlights <span className="text-rose-300 font-bold">red</span> and 1 heart turns into a red cross (<span className="text-rose-400 font-bold">✕</span>).
                   </li>
                 </ul>
               </div>
