@@ -28,8 +28,6 @@ import {
   Send,
   Shield,
   ShieldCheck,
-  Bell,
-  BellOff,
   Eye,
   EyeOff,
   Sparkles,
@@ -710,21 +708,6 @@ export default function App() {
     return nowTick >= matches[0].kickoffUTC.getTime();
   };
 
-  const handleToggleEmailReminders = async () => {
-    if (!profile?.id) return;
-    const nextValue = profile.email_reminders === false ? true : false;
-    setProfile((prev) => (prev ? { ...prev, email_reminders: nextValue } : prev));
-    await supabase
-      .from('profiles')
-      .update({ email_reminders: nextValue })
-      .eq('id', profile.id);
-    setStatusMessage(
-      nextValue
-        ? '24-hour round closing email reminders enabled.'
-        : '24-hour round closing email reminders paused.'
-    );
-  };
-
   // =========================================================================
   // 1. AUTOMATIC MISSED-PICK ENFORCEMENT (Resets pool automatically per cycle)
   // =========================================================================
@@ -1351,11 +1334,11 @@ export default function App() {
 
       const { data: createdProf } = await supabase
         .from('profiles')
-        .upsert({ id: user.id, username: fallbackName, email_reminders: true })
+        .upsert({ id: user.id, username: fallbackName })
         .select()
         .maybeSingle();
 
-      prof = createdProf || { id: user.id, username: fallbackName, email_reminders: true };
+      prof = createdProf || { id: user.id, username: fallbackName };
     }
 
     setProfile(prof);
@@ -2324,18 +2307,6 @@ export default function App() {
   const horizontalRounds = Array.from({ length: maxRoundDisplay }, (_, i) => i + 1);
   const currentRoundKickoff = activeEntry ? getRoundFirstKickoff(currentRound) : null;
 
-  const msUntilCurrentKickoff =
-    areRoundFixturesReleased && currentRoundKickoff
-      ? currentRoundKickoff.getTime() - nowTick
-      : null;
-  const isClosingWithin24Hours =
-    msUntilCurrentKickoff !== null &&
-    msUntilCurrentKickoff > 0 &&
-    msUntilCurrentKickoff <= 24 * 3600 * 1000;
-  const hoursRemaining = isClosingWithin24Hours
-    ? Math.max(1, Math.ceil(msUntilCurrentKickoff / (3600 * 1000)))
-    : null;
-
   return (
     <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex relative font-sans">
       <div
@@ -2484,32 +2455,6 @@ export default function App() {
                   {isSidebarOpen && <span>Manage League</span>}
                 </button>
               )}
-
-              <button
-                onClick={handleToggleEmailReminders}
-                className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition text-left"
-                title="Toggle 24-hour round closing email reminders"
-              >
-                <div className="flex items-center gap-2.5">
-                  {profile?.email_reminders === false ? (
-                    <BellOff className="w-4 h-4 text-slate-500 shrink-0" />
-                  ) : (
-                    <Bell className="w-4 h-4 text-blue-400 shrink-0" />
-                  )}
-                  {isSidebarOpen && <span>24h Email Reminders</span>}
-                </div>
-                {isSidebarOpen && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
-                      profile?.email_reminders === false
-                        ? 'bg-slate-800 text-slate-500'
-                        : 'bg-emerald-500/20 text-emerald-300'
-                    }`}
-                  >
-                    {profile?.email_reminders === false ? 'OFF' : 'ON'}
-                  </span>
-                )}
-              </button>
             </div>
 
             {/* My Saved Comps */}
@@ -2899,33 +2844,6 @@ export default function App() {
         ) : (
           /* View 2: Tabbed League Workspace ("Pick Teams" | "Standings" | "Message Board") */
           <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
-            {/* 24-Hour Round Closing Reminder Banner */}
-            {isClosingWithin24Hours && !isCurrentRoundLocked && (
-              <div className="px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs bg-amber-950/60 border-amber-600/70 text-amber-200">
-                <div className="flex items-start sm:items-center gap-2">
-                  <Bell className="w-4 h-4 shrink-0 text-amber-400 mt-0.5 sm:mt-0" />
-                  <span>
-                    <strong>
-                      Round {currentRound} ({getRoundBracketLabel(currentRound)}) closes in ~{hoursRemaining}h:
-                    </strong>{' '}
-                    {activeRoundPick ? (
-                      <>
-                        Your tip is confirmed as{' '}
-                        <strong className="underline text-amber-300">{activeRoundPick.team_name}</strong>.
-                      </>
-                    ) : (
-                      <>
-                        You haven&apos;t entered a tip yet! A random available club will be assigned at kickoff if left blank.
-                      </>
-                    )}
-                  </span>
-                </div>
-                <span className="text-[11px] opacity-80 shrink-0">
-                  Email reminders: {profile?.email_reminders === false ? 'Off' : 'On'}
-                </span>
-              </div>
-            )}
-
             {/* League Header + Copy Invite Link + Admin Button + Responsive 3-Tab Switcher */}
             <div className="flex flex-col md:flex-row md:items-center justify-between bg-slate-900 border border-slate-800 p-3 sm:px-4 sm:py-3 rounded-xl gap-3">
               <div className="min-w-0">
