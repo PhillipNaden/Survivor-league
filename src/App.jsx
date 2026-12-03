@@ -1,5 +1,8 @@
 import { useEffect, useState, useRef } from 'react';
 import { supabase } from './lib/supabase';
+import bleLogo from './assets/ble.png';
+import jacLogo from './assets/jac.png';
+import smiLogo from './assets/smi.png';
 import {
   Heart,
   Trophy,
@@ -30,20 +33,18 @@ import {
   Eye,
   EyeOff,
   Sparkles,
-  Save,
   Settings,
   UserMinus,
-  ExternalLink
+  ExternalLink,
+  Copy,
+  Check,
+  Share2
 } from 'lucide-react';
 
-// Local Sponsor Logos (placed in public/sponsors/)
-const SPONSOR_LOGOS = {
-  ble: '/sponsors/ble.png',
-  jac: '/sponsors/jac.png',
-  smi: '/sponsors/smi.png',
-  blendsmithsLink:
-    'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z'
-};
+const BLENDSMITHS_URL =
+  'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z';
+
+const PENDING_JOIN_STORAGE_KEY = 'lms_pending_join_invite_code';
 
 function safeGetStorage(key) {
   try {
@@ -534,6 +535,14 @@ function getCycleNumber(compRoundNumber, totalTeamsCount) {
   return Math.floor((Math.max(Number(compRoundNumber || 1), 1) - 1) / poolSize) + 1;
 }
 
+function buildInviteUrl(inviteCode) {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://survivor-league-flax.vercel.app';
+  return `${origin}/?join=${encodeURIComponent(String(inviteCode || '').trim().toUpperCase())}`;
+}
+
 export default function App() {
   // User Authentication & Profile State
   const [session, setSession] = useState(null);
@@ -554,6 +563,9 @@ export default function App() {
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [activeTab, setActiveTab] = useState('picks'); // 'picks' | 'standings' | 'chat'
+
+  // Copy Invite Link Feedback State
+  const [copiedCode, setCopiedCode] = useState('');
 
   // Live Clock Tick
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -585,11 +597,10 @@ export default function App() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const chatBottomRef = useRef(null);
 
-  // Game, Schedules, Draft Pick & Leaderboard State
+  // Game, Schedules & Leaderboard State
   const [teams, setTeams] = useState([]);
   const [dbFixtures, setDbFixtures] = useState([]);
   const [picks, setPicks] = useState([]);
-  const [draftPick, setDraftPick] = useState(null); // { round, team_id, team_name, fixtureText }
   const [leagueMembers, setLeagueMembers] = useState([]);
   const [allLeaguePicks, setAllLeaguePicks] = useState([]);
   const [roundSchedules, setRoundSchedules] = useState({});
@@ -612,6 +623,51 @@ export default function App() {
   const closeMobileSidebar = () => {
     setSidebarPinned(false);
     setSidebarHovered(false);
+  };
+
+  // Capture ?join=INVITE_CODE from URL on initial load
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const joinParam = params.get('join');
+      if (joinParam && joinParam.trim()) {
+        const cleanCode = joinParam.trim().toUpperCase();
+        safeSetStorage(PENDING_JOIN_STORAGE_KEY, cleanCode);
+        setFormInviteCode(cleanCode);
+        const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
+  }, []);
+
+  const handleCopyInviteLink = async (inviteCode, compName = '') => {
+    if (!inviteCode) return;
+    const url = buildInviteUrl(inviteCode);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = url;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+      setCopiedCode(inviteCode);
+      setStatusMessage(
+        `Invite link copied${compName ? ` for ${compName}` : ''}! Share it with friends: ${url}`
+      );
+      setTimeout(() => {
+        setCopiedCode((prev) => (prev === inviteCode ? '' : prev));
+      }, 2500);
+    } catch {
+      setStatusMessage(`Invite Link: ${url}`);
+    }
   };
 
   useEffect(() => {
@@ -790,7 +846,7 @@ export default function App() {
                 pickedRounds.add(compRnd);
                 anyChangeMade = true;
                 if (member.user_id === session?.user?.id) {
-                  myAutoNotice = `No tip saved before Round ${compRnd} (${getRoundBracketLabel(
+                  myAutoNotice = `No tip entered before Round ${compRnd} (${getRoundBracketLabel(
                     compRnd
                   )}) kickoff — ${randomTeam.name} was automatically assigned.`;
                 }
@@ -812,7 +868,7 @@ export default function App() {
                   member.status = newStatus;
                   anyChangeMade = true;
                   if (member.user_id === session?.user?.id) {
-                    myAutoNotice = `No tip saved and no unused teams left for Round ${compRnd} (${getRoundBracketLabel(
+                    myAutoNotice = `No tip entered and no unused teams left for Round ${compRnd} (${getRoundBracketLabel(
                       compRnd
                     )}) — 1 life automatically deducted.`;
                   }
@@ -1182,7 +1238,6 @@ export default function App() {
     const sportCode = membership.leagues.sport || 'NRL';
     safeSetStorage(LAST_LEAGUE_STORAGE_KEY, membership.league_id);
     setStatusMessage('');
-    setDraftPick(null);
     setActiveTab('picks');
     closeMobileSidebar();
     setActiveEntry({
@@ -1200,6 +1255,60 @@ export default function App() {
       playerName: playerName || profile?.username || 'Player'
     });
   };
+
+  // Join by invite code helper (used both by Join modal and ?join=INVITE_CODE magic link)
+  async function joinLeagueByCode(rawCode, userObj, profObj) {
+    const cleanCode = String(rawCode || '').trim().toUpperCase();
+    if (!cleanCode || !userObj?.id) return null;
+
+    const { data: comp, error: compErr } = await supabase
+      .from('leagues')
+      .select('*')
+      .eq('invite_code', cleanCode)
+      .single();
+
+    if (compErr || !comp) {
+      return { error: 'Invalid invite code. Check with your league admin.' };
+    }
+
+    const shieldsForJoiner =
+      comp.sport === 'EPL' && comp.game_mode === 'wildcard'
+        ? Number(comp.draw_shields_allowed || 1)
+        : 0;
+
+    const { error: joinErr } = await supabase.from('league_members').insert([
+      {
+        league_id: comp.id,
+        user_id: userObj.id,
+        lives: comp.starting_lives,
+        draw_shields_remaining: shieldsForJoiner,
+        status: 'active'
+      }
+    ]);
+
+    if (joinErr && joinErr.code !== '23505') {
+      return { error: joinErr.message };
+    }
+
+    safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
+    const sportCode = comp.sport || 'NRL';
+    return {
+      entry: {
+        league: sportCode,
+        season: comp.season || getActiveSeasonInfo(sportCode).label,
+        startRound: Number(comp.start_round || (sportCode === 'EPL' ? 11 : 1)),
+        totalLives: comp.starting_lives,
+        remainingLives: comp.starting_lives,
+        gameMode: comp.game_mode || 'standard',
+        drawShieldsAllowed: shieldsForJoiner,
+        compName: comp.name,
+        inviteCode: comp.invite_code,
+        compId: comp.id,
+        createdBy: comp.created_by || null,
+        playerName: profObj?.username || 'Player'
+      }
+    };
+  }
 
   // 1. Restore session on page load
   useEffect(() => {
@@ -1230,7 +1339,6 @@ export default function App() {
         setMyLeagues([]);
         setActiveEntry(null);
         setPicks([]);
-        setDraftPick(null);
         setLeagueMembers([]);
         setAllLeaguePicks([]);
         setLeagueMessages([]);
@@ -1245,7 +1353,7 @@ export default function App() {
     };
   }, []);
 
-  // 2. Load profile & saved comps when session changes
+  // 2. Load profile, process any ?join= invite link, & load saved comps when session changes
   useEffect(() => {
     if (session?.user) {
       fetchUserProfileAndLeagues(session.user, true);
@@ -1276,6 +1384,28 @@ export default function App() {
     }
 
     setProfile(prof);
+
+    // Check if user arrived via a ?join=INVITE_CODE magic link
+    const pendingInvite = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
+    if (pendingInvite) {
+      safeRemoveStorage(PENDING_JOIN_STORAGE_KEY);
+      const joinRes = await joinLeagueByCode(pendingInvite, user, prof);
+      if (joinRes?.entry) {
+        const { data: updatedMemberships } = await supabase
+          .from('league_members')
+          .select('*, leagues(*)')
+          .eq('user_id', user.id)
+          .order('joined_at', { ascending: false });
+        if (updatedMemberships) setMyLeagues(updatedMemberships);
+
+        setActiveTab('picks');
+        setActiveEntry(joinRes.entry);
+        setStatusMessage(`Joined ${joinRes.entry.compName}!`);
+        return;
+      } else if (joinRes?.error) {
+        setStatusMessage(joinRes.error);
+      }
+    }
 
     const { data: memberships } = await supabase
       .from('league_members')
@@ -1383,7 +1513,6 @@ export default function App() {
     setProfile(null);
     setMyLeagues([]);
     setPicks([]);
-    setDraftPick(null);
     setLeagueMessages([]);
     setAuthEmail('');
     setAuthPassword('');
@@ -1398,7 +1527,6 @@ export default function App() {
 
     async function loadTournamentData() {
       setLoading(true);
-      setDraftPick(null);
       const sportCode = activeEntry.league || 'NRL';
       const compStartRound = Number(activeEntry.startRound || (sportCode === 'EPL' ? 11 : 1));
 
@@ -1532,8 +1660,6 @@ export default function App() {
     currentCyclePicks.map((p) => [String(p.team_id), Number(p.round)])
   );
   const activeRoundPick = picks.find((p) => Number(p.round) === Number(currentRound));
-  const activeDraftPick =
-    draftPick && Number(draftPick.round) === Number(currentRound) ? draftPick : null;
   const isCurrentRoundLocked = isRoundStarted(Number(currentRound));
 
   // Is current user the creator/admin of this league?
@@ -1553,7 +1679,6 @@ export default function App() {
   const canToggleDrawShield =
     isEplWildcardLeague &&
     Boolean(activeRoundPick) &&
-    !activeDraftPick &&
     !isCurrentRoundLocked &&
     (myDrawShieldsRemaining > 0 || isShieldActiveThisRound);
 
@@ -1652,9 +1777,8 @@ export default function App() {
         setPicks((prev) => prev.filter((p) => Number(p.round) !== roundToClear));
       }
 
-      setDraftPick(null);
       setStatusMessage(
-        `Cleared saved pick (${clearedTeamName}) from Round ${roundToClear} (${getRoundBracketLabel(
+        `Cleared ${clearedTeamName} from Round ${roundToClear} (${getRoundBracketLabel(
           roundToClear
         )}).`
       );
@@ -1663,8 +1787,8 @@ export default function App() {
     }
   };
 
-  // Step 1 of picking: Stage the selected team as an unsaved draft so the user confirms with "Save Pick"
-  const handleStageTeamPick = (team, fixtureText) => {
+  // Single-click immediate pick confirmation (highlighted in Gold)
+  const handleSelectTeam = async (team, fixtureText) => {
     if (pickBusy) return;
     const teamIdStr = String(team.id);
 
@@ -1682,19 +1806,8 @@ export default function App() {
       return;
     }
 
-    // Clicking the currently staged draft unstages it
-    if (activeDraftPick && String(activeDraftPick.team_id) === teamIdStr) {
-      setDraftPick(null);
-      setStatusMessage('');
-      return;
-    }
-
-    // Clicking the already-saved pick clears any unsaved change
     if (activeRoundPick && String(activeRoundPick.team_id) === teamIdStr) {
-      setDraftPick(null);
-      setStatusMessage(
-        `${team.name} is already your saved pick for Round ${currentRound}. Click "Clear" if you want to remove it.`
-      );
+      await handleClearPick();
       return;
     }
 
@@ -1708,49 +1821,19 @@ export default function App() {
       return;
     }
 
-    setStatusMessage('');
-    setDraftPick({
-      round: Number(currentRound),
-      team_id: teamIdStr,
-      raw_team_id: team.id,
-      team_name: team.name,
-      fixtureText
-    });
-  };
-
-  // Step 2 of picking: Confirm & persist the draft pick to Supabase
-  const handleConfirmSavePick = async () => {
-    if (!activeDraftPick || pickBusy) return;
-
-    if (isCurrentRoundLocked) {
-      setStatusMessage(
-        `Round ${currentRound} (${getRoundBracketLabel(
-          currentRound
-        )}) has already kicked off—picks are locked.`
-      );
-      setDraftPick(null);
-      return;
-    }
-
     setPickBusy(true);
-    const targetRound = Number(activeDraftPick.round);
-    const targetTeamIdStr = String(activeDraftPick.team_id);
-    const targetRawTeamId = activeDraftPick.raw_team_id;
-    const targetTeamName = activeDraftPick.team_name;
-    const targetFixtureText = activeDraftPick.fixtureText;
-
     try {
       const keepShield = Boolean(activeRoundPick?.draw_shield_used);
-      const updated = picks.filter((p) => Number(p.round) !== targetRound);
+      const updated = picks.filter((p) => Number(p.round) !== Number(currentRound));
       setPicks([
         ...updated,
         {
-          round: targetRound,
-          team_id: targetTeamIdStr,
-          team_name: targetTeamName,
+          round: Number(currentRound),
+          team_id: teamIdStr,
+          team_name: team.name,
           status: 'pending',
           draw_shield_used: keepShield,
-          fixture: targetFixtureText
+          fixture: fixtureText
         }
       ]);
 
@@ -1759,8 +1842,8 @@ export default function App() {
           {
             league_id: activeEntry.compId,
             user_id: session.user.id,
-            round_number: targetRound,
-            team_id: targetRawTeamId,
+            round_number: Number(currentRound),
+            team_id: team.id,
             status: 'pending',
             draw_shield_used: keepShield
           },
@@ -1775,10 +1858,9 @@ export default function App() {
         await refreshLeagueBoard(activeEntry.compId);
       }
 
-      setDraftPick(null);
       setStatusMessage(
-        `Pick Saved! ${targetTeamName} (${targetFixtureText}) is locked in for Round ${targetRound} (${getRoundBracketLabel(
-          targetRound
+        `Pick Confirmed! ${team.name} (${fixtureText}) is locked in for Round ${currentRound} (${getRoundBracketLabel(
+          currentRound
         )}).`
       );
     } finally {
@@ -1892,7 +1974,6 @@ export default function App() {
       setActiveModal(null);
       setActiveEntry(null);
       setPicks([]);
-      setDraftPick(null);
       setLeagueMembers([]);
       setAllLeaguePicks([]);
       setLeagueMessages([]);
@@ -1966,7 +2047,6 @@ export default function App() {
     await fetchUserProfileAndLeagues(session.user, false);
 
     setActiveTab('picks');
-    setDraftPick(null);
     setActiveEntry({
       league: comp.sport || formSport,
       season: comp.season || activeSeasonLabel,
@@ -1984,6 +2064,9 @@ export default function App() {
 
     setActiveModal(null);
     setFormCompName('');
+    setStatusMessage(
+      `Created "${comp.name}"! Invite Link: ${buildInviteUrl(comp.invite_code)}`
+    );
   };
 
   const handleJoinCompetition = async (e) => {
@@ -1995,60 +2078,20 @@ export default function App() {
       return;
     }
 
-    const { data: comp, error: compErr } = await supabase
-      .from('leagues')
-      .select('*')
-      .eq('invite_code', formInviteCode.trim().toUpperCase())
-      .single();
-
-    if (compErr || !comp) {
-      setFormError('Invalid invite code. Check with your league admin.');
+    const res = await joinLeagueByCode(formInviteCode, session.user, profile);
+    if (res?.error) {
+      setFormError(res.error);
       return;
     }
 
-    const shieldsForJoiner =
-      comp.sport === 'EPL' && comp.game_mode === 'wildcard'
-        ? Number(comp.draw_shields_allowed || 1)
-        : 0;
-
-    const { error: joinErr } = await supabase.from('league_members').insert([
-      {
-        league_id: comp.id,
-        user_id: session.user.id,
-        lives: comp.starting_lives,
-        draw_shields_remaining: shieldsForJoiner,
-        status: 'active'
-      }
-    ]);
-
-    if (joinErr && joinErr.code !== '23505') {
-      setFormError(joinErr.message);
-      return;
+    if (res?.entry) {
+      await fetchUserProfileAndLeagues(session.user, false);
+      setActiveTab('picks');
+      setActiveEntry(res.entry);
+      setActiveModal(null);
+      setFormInviteCode('');
+      setStatusMessage(`Joined ${res.entry.compName}!`);
     }
-
-    safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
-    await fetchUserProfileAndLeagues(session.user, false);
-
-    const sportCode = comp.sport || 'NRL';
-    setActiveTab('picks');
-    setDraftPick(null);
-    setActiveEntry({
-      league: sportCode,
-      season: comp.season || getActiveSeasonInfo(sportCode).label,
-      startRound: Number(comp.start_round || (sportCode === 'EPL' ? 11 : 1)),
-      totalLives: comp.starting_lives,
-      remainingLives: comp.starting_lives,
-      gameMode: comp.game_mode || 'standard',
-      drawShieldsAllowed: shieldsForJoiner,
-      compName: comp.name,
-      inviteCode: comp.invite_code,
-      compId: comp.id,
-      createdBy: comp.created_by || null,
-      playerName: profile?.username || 'Player'
-    });
-
-    setActiveModal(null);
-    setFormInviteCode('');
   };
 
   const handleLogoError = (e) => {
@@ -2057,10 +2100,6 @@ export default function App() {
     } else {
       e.currentTarget.style.display = 'none';
     }
-  };
-
-  const handleSponsorImgError = (e) => {
-    e.currentTarget.style.display = 'none';
   };
 
   if (authChecking) {
@@ -2078,6 +2117,8 @@ export default function App() {
   // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH SIDE SPONSOR LOGOS (ble & jac)
   // =========================================================================
   if (!session || authMode === 'reset') {
+    const pendingInviteCode = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
+
     return (
       <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
         <div className="w-full max-w-5xl flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
@@ -2088,9 +2129,8 @@ export default function App() {
             </span>
             <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
               <img
-                src={SPONSOR_LOGOS.ble}
+                src={bleLogo}
                 alt="Sponsor"
-                onError={handleSponsorImgError}
                 className="max-h-full max-w-full w-auto h-auto object-contain"
               />
             </div>
@@ -2114,6 +2154,15 @@ export default function App() {
                 </p>
               </div>
             </div>
+
+            {pendingInviteCode && (
+              <div className="p-3 mb-4 bg-amber-950/60 border border-amber-500/60 text-amber-200 text-xs rounded-lg flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  Invite code <strong className="font-mono">{pendingInviteCode}</strong> ready—sign in or sign up to join automatically!
+                </span>
+              </div>
+            )}
 
             {authError && (
               <div className="p-3 mb-4 bg-rose-950/50 border border-rose-800 text-rose-300 text-xs rounded-lg flex items-center gap-2">
@@ -2288,9 +2337,8 @@ export default function App() {
             </span>
             <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
               <img
-                src={SPONSOR_LOGOS.jac}
+                src={jacLogo}
                 alt="Sponsor"
-                onError={handleSponsorImgError}
                 className="max-h-full max-w-full w-auto h-auto object-contain"
               />
             </div>
@@ -2549,8 +2597,8 @@ export default function App() {
                     <div className="text-[10px] uppercase font-bold text-slate-400">
                       R{currentRound} ({getRoundBracketLabel(currentRound, true)})
                     </div>
-                    <div className="font-bold text-xs text-white truncate max-w-[115px] mt-0.5">
-                      {activeRoundPick ? activeRoundPick.team_name : 'None saved'}
+                    <div className="font-bold text-xs text-amber-300 truncate max-w-[115px] mt-0.5">
+                      {activeRoundPick ? activeRoundPick.team_name : 'None'}
                     </div>
                   </div>
                 </div>
@@ -2567,7 +2615,6 @@ export default function App() {
                     setActiveEntry(null);
                     setSetupStep('league');
                     setPicks([]);
-                    setDraftPick(null);
                     closeMobileSidebar();
                   }}
                   className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 transition"
@@ -2645,7 +2692,6 @@ export default function App() {
                   setActiveEntry(null);
                   setSetupStep('league');
                   setPicks([]);
-                  setDraftPick(null);
                 }}
                 className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] sm:text-xs font-bold text-slate-200 transition"
               >
@@ -2711,46 +2757,85 @@ export default function App() {
                     Your Saved Competitions ({myLeagues.length})
                   </div>
                   <div className="space-y-2">
-                    {myLeagues.map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => openSavedLeague(m)}
-                        className="w-full flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-blue-500 transition text-left"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-sm text-white truncate">
-                              {m.leagues?.name}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-blue-300 shrink-0">
-                              <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-3 h-3" />
-                              {m.leagues?.sport || 'NRL'} {m.leagues?.season || ''}
-                            </span>
-                            {m.leagues?.game_mode === 'wildcard' && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300">
-                                Wildcard
+                    {myLeagues.map((m) => {
+                      const code = m.leagues?.invite_code;
+                      const isCopied = copiedCode === code;
+
+                      return (
+                        <div
+                          key={m.id}
+                          className="w-full flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-blue-500 transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openSavedLeague(m)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-sm text-white truncate">
+                                {m.leagues?.name}
                               </span>
-                            )}
-                            {m.leagues?.created_by === session?.user?.id && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-950 border border-purple-700/60 text-purple-300">
-                                Admin
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-blue-300 shrink-0">
+                                <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-3 h-3" />
+                                {m.leagues?.sport || 'NRL'} {m.leagues?.season || ''}
                               </span>
+                              {m.leagues?.game_mode === 'wildcard' && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300">
+                                  Wildcard
+                                </span>
+                              )}
+                              {m.leagues?.created_by === session?.user?.id && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-950 border border-purple-700/60 text-purple-300">
+                                  Admin
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                              Code: {code}
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {code && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyInviteLink(code, m.leagues?.name);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-[10px] font-bold text-amber-300 transition"
+                                title="Copy shareable invite link"
+                              >
+                                {isCopied ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-400" />
+                                    <span className="text-emerald-300">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy Link</span>
+                                  </>
+                                )}
+                              </button>
                             )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            Code: {m.leagues?.invite_code}
+                            <LivesDisplay
+                              remainingLives={m.lives}
+                              totalLives={m.leagues?.starting_lives || m.lives}
+                              size="xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => openSavedLeague(m)}
+                              className="p-1 text-slate-400 hover:text-white"
+                              aria-label="Open League"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <LivesDisplay
-                            remainingLives={m.lives}
-                            totalLives={m.leagues?.starting_lives || m.lives}
-                            size="xs"
-                          />
-                          <ChevronRight className="w-4 h-4 text-slate-400" />
-                        </div>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2850,7 +2935,7 @@ export default function App() {
               <div
                 className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs ${
                   activeRoundPick
-                    ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-200'
+                    ? 'bg-amber-950/50 border-amber-600/60 text-amber-200'
                     : 'bg-amber-950/60 border-amber-600/70 text-amber-200'
                 }`}
               >
@@ -2862,12 +2947,12 @@ export default function App() {
                     </strong>{' '}
                     {activeRoundPick ? (
                       <>
-                        Your tip is saved as{' '}
-                        <strong className="underline">{activeRoundPick.team_name}</strong>.
+                        Your tip is confirmed as{' '}
+                        <strong className="underline text-amber-300">{activeRoundPick.team_name}</strong>.
                       </>
                     ) : (
                       <>
-                        You haven&apos;t saved a tip yet! A random available club will be assigned at kickoff if left blank.
+                        You haven&apos;t entered a tip yet! A random available club will be assigned at kickoff if left blank.
                       </>
                     )}
                   </span>
@@ -2878,7 +2963,7 @@ export default function App() {
               </div>
             )}
 
-            {/* League Header + Admin Button + Responsive 3-Tab Switcher */}
+            {/* League Header + Copy Invite Link + Admin Button + Responsive 3-Tab Switcher */}
             <div className="flex flex-col md:flex-row md:items-center justify-between bg-slate-900 border border-slate-800 p-3 sm:px-4 sm:py-3 rounded-xl gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
@@ -2895,9 +2980,25 @@ export default function App() {
                     </span>
                   )}
                   {activeEntry.inviteCode && (
-                    <span className="font-mono text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                      Code: {activeEntry.inviteCode}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyInviteLink(activeEntry.inviteCode, activeEntry.compName)
+                      }
+                      className="inline-flex items-center gap-1.5 font-mono text-amber-300 hover:text-amber-200 bg-slate-950 hover:bg-slate-800 px-2 py-0.5 rounded border border-amber-500/40 transition cursor-pointer"
+                      title="Click to copy shareable invite link"
+                    >
+                      <span>Code: {activeEntry.inviteCode}</span>
+                      {copiedCode === activeEntry.inviteCode ? (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-400 font-sans font-black text-[10px] uppercase">
+                          <Check className="w-3 h-3" /> Copied!
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 text-amber-400 font-sans font-bold text-[10px] uppercase">
+                          <Share2 className="w-3 h-3" /> Copy Link
+                        </span>
+                      )}
+                    </button>
                   )}
                   {isLeagueCreator && (
                     <button
@@ -2996,15 +3097,15 @@ export default function App() {
             </div>
 
             {statusMessage && (
-              <div className="px-3.5 py-2.5 bg-emerald-950/50 border border-emerald-700/70 rounded-xl text-xs text-emerald-200 flex items-start sm:items-center justify-between gap-2 shadow">
+              <div className="px-3.5 py-2.5 bg-amber-950/60 border border-amber-500/70 rounded-xl text-xs text-amber-100 flex items-start sm:items-center justify-between gap-2 shadow">
                 <div className="flex items-start sm:items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                   <span className="font-semibold break-words">{statusMessage}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStatusMessage('')}
-                  className="text-emerald-400 hover:text-white p-0.5 shrink-0"
+                  className="text-amber-300 hover:text-white p-0.5 shrink-0"
                   aria-label="Dismiss message"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -3013,7 +3114,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS + SAVE PICK + BLENDSMITHS SIDE BANNER
+                TAB 1: HEAD-TO-HEAD MATCHUPS (Single-Click Gold Confirmed) + BLENDSMITHS SIDE BANNER
             =============================================================== */}
             {activeTab === 'picks' && (
               <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px] gap-4 items-start">
@@ -3056,7 +3157,7 @@ export default function App() {
                         </button>
 
                         {/* EPL Wildcard Draw Shield Toggle */}
-                        {isEplWildcardLeague && activeRoundPick && !activeDraftPick && !isCurrentRoundLocked && (
+                        {isEplWildcardLeague && activeRoundPick && !isCurrentRoundLocked && (
                           <button
                             type="button"
                             disabled={pickBusy || !canToggleDrawShield}
@@ -3101,7 +3202,6 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setCurrentRound((r) => Math.max(1, r - 1));
-                            setDraftPick(null);
                             setStatusMessage('');
                           }}
                           disabled={currentRound === 1}
@@ -3114,7 +3214,6 @@ export default function App() {
                           value={currentRound}
                           onChange={(e) => {
                             setCurrentRound(Number(e.target.value));
-                            setDraftPick(null);
                             setStatusMessage('');
                           }}
                           aria-label="Select Round from Dropdown"
@@ -3135,7 +3234,6 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setCurrentRound((r) => r + 1);
-                            setDraftPick(null);
                             setStatusMessage('');
                           }}
                           className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-bold rounded-lg transition shrink-0"
@@ -3145,64 +3243,6 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-
-                  {/* EXPLICIT SAVE PICK CONFIRMATION BAR */}
-                  {!isCurrentRoundLocked && areRoundFixturesReleased && (
-                    activeDraftPick ? (
-                      <div className="bg-amber-950/80 border-2 border-amber-400 rounded-xl p-3 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-lg">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 animate-pulse" />
-                          <div className="min-w-0">
-                            <div className="text-xs sm:text-sm font-black text-white truncate">
-                              Unsaved Selection: <span className="text-amber-300">{activeDraftPick.team_name}</span>
-                            </div>
-                            <div className="text-[11px] text-amber-200/80">
-                              Click <strong>Save Pick</strong> to confirm your tip for Round {currentRound} ({getRoundBracketLabel(currentRound)}).
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={pickBusy}
-                            onClick={() => setDraftPick(null)}
-                            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300 transition"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={pickBusy}
-                            onClick={handleConfirmSavePick}
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-black shadow-md transition"
-                          >
-                            <Save className="w-4 h-4 shrink-0" />
-                            <span>{pickBusy ? 'Saving...' : `Save Pick (${activeDraftPick.team_name})`}</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : activeRoundPick ? (
-                      <div className="bg-blue-950/40 border border-blue-700/60 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span className="text-slate-200 truncate">
-                            Saved Pick for Round {currentRound}:{' '}
-                            <strong className="text-white">{activeRoundPick.team_name}</strong>
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shrink-0">
-                          Saved ✓
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-slate-400 flex items-center gap-2">
-                        <span>
-                          Tap a club below to select it, then click <strong className="text-emerald-300">Save Pick</strong> to confirm your tip.
-                        </span>
-                      </div>
-                    )
-                  )}
 
                   {/* Loading Skeleton vs. Matchup Cards vs. Not Released Notice */}
                   {loading && roundMatches.length === 0 ? (
@@ -3236,18 +3276,14 @@ export default function App() {
                         const isFinished = status === 'FINISHED';
 
                         const homeUsedRound = teamRoundMap.get(String(home.id));
-                        const homeSavedHere = homeUsedRound === Number(currentRound);
-                        const homeStagedHere =
-                          activeDraftPick && String(activeDraftPick.team_id) === String(home.id);
+                        const homeSelectedHere = homeUsedRound === Number(currentRound);
                         const homeUsedElsewhere =
-                          homeUsedRound !== undefined && !homeSavedHere;
+                          homeUsedRound !== undefined && !homeSelectedHere;
 
                         const awayUsedRound = teamRoundMap.get(String(away.id));
-                        const awaySavedHere = awayUsedRound === Number(currentRound);
-                        const awayStagedHere =
-                          activeDraftPick && String(activeDraftPick.team_id) === String(away.id);
+                        const awaySelectedHere = awayUsedRound === Number(currentRound);
                         const awayUsedElsewhere =
-                          awayUsedRound !== undefined && !awaySavedHere;
+                          awayUsedRound !== undefined && !awaySelectedHere;
 
                         const gameStarted = nowTick >= kickoffUTC.getTime();
                         const roundLocked = isCurrentRoundLocked || gameStarted;
@@ -3255,28 +3291,28 @@ export default function App() {
                         // Determine if player's pick in this match won (green) or lost (red)
                         const pickStatus = activeRoundPick?.status;
                         const homePickWon =
-                          homeSavedHere &&
+                          homeSelectedHere &&
                           (pickStatus === 'win' ||
                             (isFinished &&
                               ((!isDraw && winnerShortCode === home.short_code) ||
                                 (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
                         const homePickLost =
-                          homeSavedHere &&
+                          homeSelectedHere &&
                           (pickStatus === 'loss' || (isFinished && !homePickWon));
 
                         const awayPickWon =
-                          awaySavedHere &&
+                          awaySelectedHere &&
                           (pickStatus === 'win' ||
                             (isFinished &&
                               ((!isDraw && winnerShortCode === away.short_code) ||
                                 (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
                         const awayPickLost =
-                          awaySavedHere &&
+                          awaySelectedHere &&
                           (pickStatus === 'loss' || (isFinished && !awayPickWon));
 
                         const cardWon = homePickWon || awayPickWon;
                         const cardLost = homePickLost || awayPickLost;
-                        const cardStaged = homeStagedHere || awayStagedHere;
+                        const cardSelected = homeSelectedHere || awaySelectedHere;
 
                         return (
                           <div
@@ -3286,10 +3322,8 @@ export default function App() {
                                 ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-lg'
                                 : cardLost
                                 ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
-                                : cardStaged
+                                : cardSelected
                                 ? 'border-amber-400 ring-1 ring-amber-400/60 shadow-lg'
-                                : homeSavedHere || awaySavedHere
-                                ? 'border-blue-500/80 ring-1 ring-blue-500/40 shadow-lg'
                                 : 'border-slate-800'
                             }`}
                           >
@@ -3304,17 +3338,15 @@ export default function App() {
                                   activeEntry.remainingLives <= 0
                                 }
                                 onClick={() =>
-                                  handleStageTeamPick(home, `vs ${away.short_code} (Home)`)
+                                  handleSelectTeam(home, `vs ${away.short_code} (Home)`)
                                 }
                                 className={`p-2.5 sm:p-3 flex items-center gap-2 text-left transition min-w-0 ${
                                   homePickWon
                                     ? 'bg-emerald-950/90 text-white'
                                     : homePickLost
                                     ? 'bg-rose-950/90 text-white'
-                                    : homeStagedHere
+                                    : homeSelectedHere
                                     ? 'bg-amber-950/85 text-white'
-                                    : homeSavedHere
-                                    ? 'bg-blue-950/90 text-white'
                                     : homeUsedElsewhere
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
                                     : roundLocked
@@ -3346,10 +3378,8 @@ export default function App() {
                                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                     ) : homePickLost ? (
                                       <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
-                                    ) : homeStagedHere ? (
-                                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                    ) : homeSavedHere ? (
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                                    ) : homeSelectedHere ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                                     ) : null}
                                     {isFinished && winnerShortCode === home.short_code && (
                                       <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
@@ -3369,13 +3399,9 @@ export default function App() {
                                       <span className="text-rose-300 font-black uppercase">
                                         Wrong ✕
                                       </span>
-                                    ) : homeStagedHere ? (
-                                      <span className="text-amber-300 font-bold">
-                                        Unsaved — Click Save Pick
-                                      </span>
-                                    ) : homeSavedHere ? (
-                                      <span className="text-blue-300 font-bold">
-                                        {roundLocked ? 'Locked In' : 'Saved ✓'}
+                                    ) : homeSelectedHere ? (
+                                      <span className="text-amber-300 font-black uppercase">
+                                        {roundLocked ? 'Locked In' : 'Pick Confirmed ✓'}
                                       </span>
                                     ) : homeUsedElsewhere ? (
                                       <span className="text-amber-500/80">
@@ -3405,17 +3431,15 @@ export default function App() {
                                   activeEntry.remainingLives <= 0
                                 }
                                 onClick={() =>
-                                  handleStageTeamPick(away, `@ ${home.short_code} (Away)`)
+                                  handleSelectTeam(away, `@ ${home.short_code} (Away)`)
                                 }
                                 className={`p-2.5 sm:p-3 flex items-center justify-end gap-2 text-right transition min-w-0 ${
                                   awayPickWon
                                     ? 'bg-emerald-950/90 text-white'
                                     : awayPickLost
                                     ? 'bg-rose-950/90 text-white'
-                                    : awayStagedHere
+                                    : awaySelectedHere
                                     ? 'bg-amber-950/85 text-white'
-                                    : awaySavedHere
-                                    ? 'bg-blue-950/90 text-white'
                                     : awayUsedElsewhere
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
                                     : roundLocked
@@ -3434,10 +3458,8 @@ export default function App() {
                                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                     ) : awayPickLost ? (
                                       <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
-                                    ) : awayStagedHere ? (
-                                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                    ) : awaySavedHere ? (
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                                    ) : awaySelectedHere ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                                     ) : null}
                                     <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                       Away
@@ -3455,13 +3477,9 @@ export default function App() {
                                       <span className="text-rose-300 font-black uppercase">
                                         Wrong ✕
                                       </span>
-                                    ) : awayStagedHere ? (
-                                      <span className="text-amber-300 font-bold">
-                                        Unsaved — Click Save Pick
-                                      </span>
-                                    ) : awaySavedHere ? (
-                                      <span className="text-blue-300 font-bold">
-                                        {roundLocked ? 'Locked In' : 'Saved ✓'}
+                                    ) : awaySelectedHere ? (
+                                      <span className="text-amber-300 font-black uppercase">
+                                        {roundLocked ? 'Locked In' : 'Pick Confirmed ✓'}
                                       </span>
                                     ) : awayUsedElsewhere ? (
                                       <span className="text-amber-500/80">
@@ -3497,6 +3515,8 @@ export default function App() {
                                   ? 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200 font-bold'
                                   : cardLost
                                   ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
+                                  : cardSelected
+                                  ? 'bg-amber-950/95 border-amber-500/60 text-amber-200 font-bold'
                                   : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
                               }`}
                             >
@@ -3541,7 +3561,7 @@ export default function App() {
                 {/* SIDE SPONSOR BANNER: smi.png (Clickable link to Blendsmiths, natural aspect ratio without distortion) */}
                 <aside className="w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20">
                   <a
-                    href={SPONSOR_LOGOS.blendsmithsLink}
+                    href={BLENDSMITHS_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="block bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-amber-500/60 rounded-2xl p-4 shadow-xl transition group text-center"
@@ -3553,9 +3573,8 @@ export default function App() {
                     </div>
                     <div className="w-full flex items-center justify-center bg-slate-950/75 rounded-xl p-3 border border-slate-800/80">
                       <img
-                        src={SPONSOR_LOGOS.smi}
+                        src={smiLogo}
                         alt="Blendsmiths"
-                        onError={handleSponsorImgError}
                         className="w-full max-w-[180px] xl:max-w-full max-h-48 xl:max-h-72 h-auto object-contain mx-auto"
                       />
                     </div>
@@ -3568,7 +3587,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS & LEAGUE TIPS (Green = Correct, Red = Wrong)
+                TAB 2: STANDINGS & LEAGUE TIPS (Clean Header)
             =============================================================== */}
             {activeTab === 'standings' && (
               <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl w-full min-w-0">
@@ -3581,9 +3600,6 @@ export default function App() {
                       <h2 className="font-black text-sm sm:text-base text-white truncate">
                         {activeEntry.compName || `${activeEntry.league} Solo`} — Standings
                       </h2>
-                      <p className="text-xs text-slate-400">
-                        Green = correct pick • Red = wrong pick • Swipe sideways for all rounds
-                      </p>
                     </div>
                   </div>
                 </div>
@@ -3611,7 +3627,6 @@ export default function App() {
                                 key={rNum}
                                 onClick={() => {
                                   setCurrentRound(rNum);
-                                  setDraftPick(null);
                                   setActiveTab('picks');
                                   setStatusMessage('');
                                 }}
@@ -3924,6 +3939,39 @@ export default function App() {
               </div>
             </div>
 
+            {/* Shareable Invite Link Box */}
+            {activeEntry.inviteCode && (
+              <div className="mb-4 p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Shareable Invite Link
+                  </div>
+                  <div className="text-xs font-mono text-amber-300 truncate mt-0.5">
+                    {buildInviteUrl(activeEntry.inviteCode)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyInviteLink(activeEntry.inviteCode, activeEntry.compName)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-xs font-bold text-amber-200 shrink-0 transition"
+                >
+                  {copiedCode === activeEntry.inviteCode ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             {/* Members Management List */}
             <div className="space-y-2.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -4114,11 +4162,11 @@ export default function App() {
               <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-amber-400">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>1. Core Game Rules & Saving Picks</span>
+                  <span>1. Core Game Rules & Lives</span>
                 </div>
                 <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
                   <li>
-                    <strong className="text-white">Select & Click Save Pick:</strong> Tap a club to highlight it, then click the green <span className="text-emerald-300 font-bold">Save Pick</span> button so your tip is locked in before kickoff.
+                    <strong className="text-white">Pick One Winner Per Round:</strong> Tap a club to lock in your pick immediately—your selected club highlights in <span className="text-amber-300 font-bold">gold</span> (<span className="text-amber-300 font-bold">Pick Confirmed ✓</span>).
                   </li>
                   <li>
                     <strong className="text-white">Never Repeat a Team (Until Pool Resets):</strong> Once you use a club, that club is burned until you have used every team in the league—at which point the pool resets for a fresh cycle.
@@ -4139,7 +4187,7 @@ export default function App() {
                     <strong className="text-white">Standard League:</strong> Classic Last Man Standing rules across NRL, AFL, or EPL.
                   </li>
                   <li>
-                    <strong className="text-white">Wildcard League (EPL Only):</strong> League creators can grant every player <strong className="text-sky-300">1, 2, or 3 Draw Shields</strong>. Before an EPL round kicks off, tap <strong className="text-sky-300">Draw Shield</strong> on your saved pick—if your team draws, you keep your life instead of losing it.
+                    <strong className="text-white">Wildcard League (EPL Only):</strong> League creators can grant every player <strong className="text-sky-300">1, 2, or 3 Draw Shields</strong>. Before an EPL round kicks off, tap <strong className="text-sky-300">Draw Shield</strong> on your pick—if your team draws, you keep your life instead of losing it.
                   </li>
                 </ul>
               </div>
@@ -4154,7 +4202,7 @@ export default function App() {
                     <strong className="text-white">Tips Stay Secret Until Kickoff:</strong> Other players see <span className="text-amber-300 font-semibold">Tipped</span> with a padlock until the round&apos;s first game starts.
                   </li>
                   <li>
-                    <strong className="text-white">Missed Tip Auto-Assignment:</strong> If you forget to save a tip before the first game kicks off, the system automatically assigns a random available club you haven&apos;t used yet (<span className="text-amber-300 font-semibold">AUTO</span>).
+                    <strong className="text-white">Missed Tip Auto-Assignment:</strong> If you forget to enter a tip before the first game kicks off, the system automatically assigns a random available club you haven&apos;t used yet (<span className="text-amber-300 font-semibold">AUTO</span>).
                   </li>
                 </ul>
               </div>
