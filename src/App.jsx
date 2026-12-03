@@ -45,6 +45,7 @@ const BLENDSMITHS_URL =
   'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z';
 
 const PENDING_JOIN_STORAGE_KEY = 'lms_pending_join_invite_code';
+const LAST_LEAGUE_STORAGE_KEY = 'lms_last_active_league_id';
 
 function safeGetStorage(key) {
   try {
@@ -78,7 +79,6 @@ function getSafeTimeZone() {
   }
 }
 
-// Custom Sport Ball Icons (AFL Sherrin Oval, NRL Rugby League Ball, EPL Soccer Ball)
 function SportBallIcon({ sport, className = 'w-4 h-4' }) {
   if (sport === 'AFL') {
     return (
@@ -126,7 +126,6 @@ function SportBallIcon({ sport, className = 'w-4 h-4' }) {
     );
   }
 
-  // EPL Soccer Ball
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
       <circle cx="12" cy="12" r="9" fill="#F8FAFC" stroke="#94A3B8" strokeWidth="1.5" />
@@ -141,7 +140,6 @@ function SportBallIcon({ sport, className = 'w-4 h-4' }) {
   );
 }
 
-// Visual Hearts + Red Crosses Renderer for Remaining vs Lost Lives
 function LivesDisplay({ remainingLives, totalLives, size = 'sm' }) {
   const safeTotal = Math.max(Number(totalLives || 1), Number(remainingLives || 0), 1);
   const safeRemaining = Math.max(0, Number(remainingLives || 0));
@@ -282,7 +280,6 @@ function detectCurrentLeagueRound(sportCode, fixturesList) {
 }
 
 const TEAM_NAME_ALIASES = {
-  // NRL (18 clubs including Perth Bears)
   'brisbane broncos': 'BRI', 'broncos': 'BRI',
   'canberra raiders': 'CAN', 'raiders': 'CAN',
   'canterbury-bankstown bulldogs': 'CBY', 'canterbury bulldogs': 'CBY', 'bulldogs': 'CBY',
@@ -302,7 +299,6 @@ const TEAM_NAME_ALIASES = {
   'sydney roosters': 'SYR', 'roosters': 'SYR',
   'wests tigers': 'WST', 'tigers': 'WST',
 
-  // AFL (18 clubs including Squiggle short names)
   'adelaide crows': 'ADE', 'adelaide': 'ADE',
   'brisbane lions': 'BRL', 'brisbane': 'BRL',
   'carlton blues': 'CAR', 'carlton': 'CAR',
@@ -322,7 +318,6 @@ const TEAM_NAME_ALIASES = {
   'west coast eagles': 'WCE', 'west coast': 'WCE',
   'western bulldogs': 'WBD', 'footscray': 'WBD',
 
-  // EPL
   'afc bournemouth': 'BOU', 'bournemouth': 'BOU', 'bou': 'BOU',
   'arsenal': 'ARS', 'arsenal fc': 'ARS', 'ars': 'ARS',
   'aston villa': 'AVL', 'aston villa fc': 'AVL', 'avl': 'AVL',
@@ -371,8 +366,6 @@ function resolveTeamShortCode(rawName, teamsList) {
   );
   return partialMatch ? partialMatch.short_code : null;
 }
-
-const LAST_LEAGUE_STORAGE_KEY = 'lms_last_active_league_id';
 
 function formatLocalKickoff(dateObj) {
   if (!dateObj || isNaN(dateObj.getTime())) return 'TBD';
@@ -528,8 +521,6 @@ function pickDeterministicRandomTeam(availableTeams, seedStr) {
   return availableTeams[index];
 }
 
-// Determines which club-pool cycle a competition round belongs to
-// (e.g., Rounds 1-18 = Cycle 1, Rounds 19-36 = Cycle 2 once all clubs have been used)
 function getCycleNumber(compRoundNumber, totalTeamsCount) {
   const poolSize = Math.max(Number(totalTeamsCount || 18), 1);
   return Math.floor((Math.max(Number(compRoundNumber || 1), 1) - 1) / poolSize) + 1;
@@ -544,11 +535,10 @@ function buildInviteUrl(inviteCode) {
 }
 
 export default function App() {
-  // User Authentication & Profile State
   const [session, setSession] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [profile, setProfile] = useState(null);
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup' | 'forgot' | 'reset'
+  const [authMode, setAuthMode] = useState('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -558,46 +548,35 @@ export default function App() {
   const [authSuccess, setAuthSuccess] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  // Navigation & Sidebar State
-  const [activeModal, setActiveModal] = useState(null); // 'create' | 'join' | 'howto' | 'manage' | null
+  const [activeModal, setActiveModal] = useState(null);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
-  const [activeTab, setActiveTab] = useState('picks'); // 'picks' | 'standings' | 'chat'
+  const [activeTab, setActiveTab] = useState('picks');
 
-  // Copy Invite Link Feedback State
   const [copiedCode, setCopiedCode] = useState('');
-
-  // Live Clock Tick
   const [nowTick, setNowTick] = useState(() => Date.now());
-
-  // User's Joined Leagues
   const [myLeagues, setMyLeagues] = useState([]);
 
-  // Active Tournament & Custom League Context
   const [activeEntry, setActiveEntry] = useState(null);
-  const [setupStep, setSetupStep] = useState('league'); // 'league' | 'lives'
+  const [setupStep, setSetupStep] = useState('league');
   const [selectedLeague, setSelectedLeague] = useState(null);
 
-  // Form Inputs for Custom League
   const [formCompName, setFormCompName] = useState('');
   const [formInviteCode, setFormInviteCode] = useState('');
   const [formSport, setFormSport] = useState('EPL');
   const [formLives, setFormLives] = useState(3);
-  const [formGameMode, setFormGameMode] = useState('standard'); // 'standard' | 'wildcard'
-  const [formDrawShields, setFormDrawShields] = useState(1); // 1 | 2 | 3 (EPL Wildcard only)
+  const [formGameMode, setFormGameMode] = useState('standard');
+  const [formDrawShields, setFormDrawShields] = useState(1);
   const [formError, setFormError] = useState('');
 
-  // Admin / League Management State
   const [adminBusy, setAdminBusy] = useState(false);
   const [confirmCloseComp, setConfirmCloseComp] = useState(false);
 
-  // League Message Board State
   const [leagueMessages, setLeagueMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const chatBottomRef = useRef(null);
 
-  // Game, Schedules & Leaderboard State
   const [teams, setTeams] = useState([]);
   const [dbFixtures, setDbFixtures] = useState([]);
   const [picks, setPicks] = useState([]);
@@ -625,7 +604,6 @@ export default function App() {
     setSidebarHovered(false);
   };
 
-  // Capture ?join=INVITE_CODE from URL on initial load
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -1256,7 +1234,6 @@ export default function App() {
     });
   };
 
-  // Join by invite code helper (used both by Join modal and ?join=INVITE_CODE magic link)
   async function joinLeagueByCode(rawCode, userObj, profObj) {
     const cleanCode = String(rawCode || '').trim().toUpperCase();
     if (!cleanCode || !userObj?.id) return null;
@@ -1310,7 +1287,6 @@ export default function App() {
     };
   }
 
-  // 1. Restore session on page load
   useEffect(() => {
     let mounted = true;
 
@@ -1353,7 +1329,6 @@ export default function App() {
     };
   }, []);
 
-  // 2. Load profile, process any ?join= invite link, & load saved comps when session changes
   useEffect(() => {
     if (session?.user) {
       fetchUserProfileAndLeagues(session.user, true);
@@ -1385,7 +1360,6 @@ export default function App() {
 
     setProfile(prof);
 
-    // Check if user arrived via a ?join=INVITE_CODE magic link
     const pendingInvite = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
     if (pendingInvite) {
       safeRemoveStorage(PENDING_JOIN_STORAGE_KEY);
@@ -1428,7 +1402,6 @@ export default function App() {
     }
   }
 
-  // Handle Login, Sign Up, Forgot Password, and Set New Password
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -1520,7 +1493,6 @@ export default function App() {
     setAuthSuccess('');
   };
 
-  // Load Teams, Fixtures, Standings & Picks immediately
   useEffect(() => {
     if (!activeEntry) return;
     let cancelled = false;
@@ -1651,7 +1623,6 @@ export default function App() {
     }
   }
 
-  // Scope used-team tracking to the active round's cycle (resets automatically once all clubs are picked)
   const currentCycleNumber = getCycleNumber(currentRound, teams.length);
   const currentCyclePicks = picks.filter(
     (p) => getCycleNumber(Number(p.round), teams.length) === currentCycleNumber
@@ -1662,7 +1633,6 @@ export default function App() {
   const activeRoundPick = picks.find((p) => Number(p.round) === Number(currentRound));
   const isCurrentRoundLocked = isRoundStarted(Number(currentRound));
 
-  // Is current user the creator/admin of this league?
   const isLeagueCreator = Boolean(
     activeEntry?.compId &&
       activeEntry?.createdBy &&
@@ -1670,7 +1640,6 @@ export default function App() {
       activeEntry.createdBy === session.user.id
   );
 
-  // EPL Wildcard Draw Shield State
   const isEplWildcardLeague =
     activeEntry?.league === 'EPL' && activeEntry?.gameMode === 'wildcard';
   const myMemberRow = leagueMembers.find((m) => m.user_id === session?.user?.id);
@@ -1787,7 +1756,7 @@ export default function App() {
     }
   };
 
-  // Single-click immediate pick confirmation (highlighted in Gold)
+  // ONE-CLICK SELECTION: Immediately saves pick to Supabase and highlights the team in Gold
   const handleSelectTeam = async (team, fixtureText) => {
     if (pickBusy) return;
     const teamIdStr = String(team.id);
@@ -2932,13 +2901,7 @@ export default function App() {
           <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
             {/* 24-Hour Round Closing Reminder Banner */}
             {isClosingWithin24Hours && !isCurrentRoundLocked && (
-              <div
-                className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs ${
-                  activeRoundPick
-                    ? 'bg-amber-950/50 border-amber-600/60 text-amber-200'
-                    : 'bg-amber-950/60 border-amber-600/70 text-amber-200'
-                }`}
-              >
+              <div className="px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs bg-amber-950/60 border-amber-600/70 text-amber-200">
                 <div className="flex items-start sm:items-center gap-2">
                   <Bell className="w-4 h-4 shrink-0 text-amber-400 mt-0.5 sm:mt-0" />
                   <span>
@@ -3114,7 +3077,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS (Single-Click Gold Confirmed) + BLENDSMITHS SIDE BANNER
+                TAB 1: HEAD-TO-HEAD MATCHUPS (One-Click Gold Confirmed) + BLENDSMITHS SIDE BANNER
             =============================================================== */}
             {activeTab === 'picks' && (
               <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px] gap-4 items-start">
@@ -3288,7 +3251,6 @@ export default function App() {
                         const gameStarted = nowTick >= kickoffUTC.getTime();
                         const roundLocked = isCurrentRoundLocked || gameStarted;
 
-                        // Determine if player's pick in this match won (green) or lost (red)
                         const pickStatus = activeRoundPick?.status;
                         const homePickWon =
                           homeSelectedHere &&
@@ -3587,7 +3549,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS & LEAGUE TIPS (Clean Header)
+                TAB 2: STANDINGS & LEAGUE TIPS
             =============================================================== */}
             {activeTab === 'standings' && (
               <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl w-full min-w-0">
@@ -4022,7 +3984,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Controls: Adjust Lives, Toggle Status, Remove Member */}
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
@@ -4166,7 +4127,7 @@ export default function App() {
                 </div>
                 <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
                   <li>
-                    <strong className="text-white">Pick One Winner Per Round:</strong> Tap a club to lock in your pick immediately—your selected club highlights in <span className="text-amber-300 font-bold">gold</span> (<span className="text-amber-300 font-bold">Pick Confirmed ✓</span>).
+                    <strong className="text-white">One-Click Selection:</strong> Tap a club to lock in your pick immediately—your selected club highlights in <span className="text-amber-300 font-bold">gold</span> (<span className="text-amber-300 font-bold">Pick Confirmed ✓</span>).
                   </li>
                   <li>
                     <strong className="text-white">Never Repeat a Team (Until Pool Resets):</strong> Once you use a club, that club is burned until you have used every team in the league—at which point the pool resets for a fresh cycle.
@@ -4219,7 +4180,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: CREATE COMPETITION (With Sport Balls + Standard vs Wildcard Mode) */}
+      {/* MODAL: CREATE COMPETITION */}
       {activeModal === 'create' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative">
@@ -4263,7 +4224,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Sport Selection with AFL, NRL, and EPL Balls */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
                   Sport / Competition
@@ -4292,7 +4252,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* League Rules: Standard vs Wildcard League */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
                   Competition Rules
@@ -4334,7 +4293,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* EPL Wildcard Draw Shield Round Count (1, 2, or 3 Rounds) */}
               {formSport === 'EPL' && formGameMode === 'wildcard' && (
                 <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-800/60 space-y-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
@@ -4363,7 +4321,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Starting Lives */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
                   Starting Lives
