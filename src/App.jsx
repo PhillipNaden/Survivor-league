@@ -32,8 +32,18 @@ import {
   Sparkles,
   Save,
   Settings,
-  UserMinus
+  UserMinus,
+  ExternalLink
 } from 'lucide-react';
+
+// Local Sponsor Logos (placed in public/sponsors/)
+const SPONSOR_LOGOS = {
+  ble: '/sponsors/ble.png',
+  jac: '/sponsors/jac.png',
+  smi: '/sponsors/smi.png',
+  blendsmithsLink:
+    'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z'
+};
 
 function safeGetStorage(key) {
   try {
@@ -1832,7 +1842,6 @@ export default function App() {
     setAdminBusy(true);
     const removedName = memberRow.profiles?.username || 'Player';
     try {
-      // Remove their picks in this comp first, then remove their membership
       await supabase
         .from('picks')
         .delete()
@@ -1863,7 +1872,6 @@ export default function App() {
     const deletedCompName = activeEntry.compName;
 
     try {
-      // Clean up child rows first in case foreign keys do not cascade
       await supabase.from('league_messages').delete().eq('league_id', compIdToDelete);
       await supabase.from('picks').delete().eq('league_id', compIdToDelete);
       await supabase.from('league_members').delete().eq('league_id', compIdToDelete);
@@ -2051,6 +2059,10 @@ export default function App() {
     }
   };
 
+  const handleSponsorImgError = (e) => {
+    e.currentTarget.style.display = 'none';
+  };
+
   if (authChecking) {
     return (
       <div className="min-h-dvh w-full bg-slate-950 text-slate-300 flex items-center justify-center p-4 font-sans">
@@ -2063,192 +2075,225 @@ export default function App() {
   }
 
   // =========================================================================
-  // VIEW 0: PLAYER LOGIN / SIGN UP / FORGOT & RESET PASSWORD GATE
+  // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH SIDE SPONSOR LOGOS (ble & jac)
   // =========================================================================
   if (!session || authMode === 'reset') {
     return (
-      <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex items-center justify-center p-4 sm:p-6 font-sans">
-        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-8 shadow-2xl">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 bg-amber-500/15 rounded-xl text-amber-400 border border-amber-400/30 shadow-[0_0_20px_rgba(251,191,36,0.25)] shrink-0">
-              <Trophy className="w-7 h-7" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black tracking-wider bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-500 bg-clip-text text-transparent drop-shadow">
-                LAST MAN STANDING
-              </h1>
-              <p className="text-xs text-slate-400">
-                {authMode === 'login' && 'Sign in to submit your tips'}
-                {authMode === 'signup' && 'Create your player profile'}
-                {authMode === 'forgot' && 'Enter your email to reset your password'}
-                {authMode === 'reset' && 'Choose a new password for your account'}
-              </p>
+      <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
+        <div className="w-full max-w-5xl flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
+          {/* LEFT SPONSOR CARD: ble.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+              Proudly Sponsored By
+            </span>
+            <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+              <img
+                src={SPONSOR_LOGOS.ble}
+                alt="Sponsor"
+                onError={handleSponsorImgError}
+                className="max-h-full max-w-full w-auto h-auto object-contain"
+              />
             </div>
           </div>
 
-          {authError && (
-            <div className="p-3 mb-4 bg-rose-950/50 border border-rose-800 text-rose-300 text-xs rounded-lg flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{authError}</span>
+          {/* CENTER LOGIN / SIGN UP CARD */}
+          <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-8 shadow-2xl shrink-0">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-3 bg-amber-500/15 rounded-xl text-amber-400 border border-amber-400/30 shadow-[0_0_20px_rgba(251,191,36,0.25)] shrink-0">
+                <Trophy className="w-7 h-7" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl font-black tracking-wider bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-500 bg-clip-text text-transparent drop-shadow">
+                  LAST MAN STANDING
+                </h1>
+                <p className="text-xs text-slate-400">
+                  {authMode === 'login' && 'Sign in to submit your tips'}
+                  {authMode === 'signup' && 'Create your player profile'}
+                  {authMode === 'forgot' && 'Enter your email to reset your password'}
+                  {authMode === 'reset' && 'Choose a new password for your account'}
+                </p>
+              </div>
             </div>
-          )}
 
-          {authSuccess && (
-            <div className="p-3 mb-4 bg-emerald-950/50 border border-emerald-800 text-emerald-300 text-xs rounded-lg flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{authSuccess}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authMode === 'signup' && (
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                  Display Name (Shown on Leaderboard)
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Phil"
-                  value={authUsername}
-                  onChange={(e) => setAuthUsername(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                />
+            {authError && (
+              <div className="p-3 mb-4 bg-rose-950/50 border border-rose-800 text-rose-300 text-xs rounded-lg flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{authError}</span>
               </div>
             )}
 
-            {authMode !== 'reset' && (
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                  Email Address
-                </label>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                />
+            {authSuccess && (
+              <div className="p-3 mb-4 bg-emerald-950/50 border border-emerald-800 text-emerald-300 text-xs rounded-lg flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{authSuccess}</span>
               </div>
             )}
 
-            {(authMode === 'login' || authMode === 'signup') && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Password
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authMode === 'signup' && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                    Display Name (Shown on Leaderboard)
                   </label>
-                  {authMode === 'login' && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Phil"
+                    value={authUsername}
+                    onChange={(e) => setAuthUsername(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              )}
+
+              {authMode !== 'reset' && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              )}
+
+              {(authMode === 'login' || authMode === 'signup') && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                      Password
+                    </label>
+                    {authMode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('forgot');
+                          setAuthError('');
+                          setAuthSuccess('');
+                        }}
+                        className="text-xs text-blue-400 hover:underline font-medium"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                      placeholder="Minimum 6 characters"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 pr-10 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        setAuthMode('forgot');
-                        setAuthError('');
-                        setAuthSuccess('');
-                      }}
-                      className="text-xs text-blue-400 hover:underline font-medium"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                      title={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      Forgot password?
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
-                  )}
+                  </div>
                 </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
-                    placeholder="Minimum 6 characters"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 pr-10 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
-                    title={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+              )}
+
+              {authMode === 'reset' && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      placeholder="Enter new password (min 6 characters)"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 pr-10 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {authMode === 'reset' && (
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                  New Password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    placeholder="Enter new password (min 6 characters)"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 pr-10 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl transition shadow-lg"
-            >
-              {authLoading
-                ? 'Please wait...'
-                : authMode === 'login'
-                ? 'Sign In'
-                : authMode === 'signup'
-                ? 'Create Profile & Enter'
-                : authMode === 'forgot'
-                ? 'Send Password Reset Email'
-                : 'Save New Password'}
-            </button>
-          </form>
-
-          <div className="mt-6 text-center text-xs text-slate-400 space-y-2">
-            {authMode === 'forgot' ? (
               <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setAuthError('');
-                  setAuthSuccess('');
-                }}
-                className="text-blue-400 font-bold hover:underline"
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl transition shadow-lg"
               >
-                &larr; Back to Sign In
+                {authLoading
+                  ? 'Please wait...'
+                  : authMode === 'login'
+                  ? 'Sign In'
+                  : authMode === 'signup'
+                  ? 'Create Profile & Enter'
+                  : authMode === 'forgot'
+                  ? 'Send Password Reset Email'
+                  : 'Save New Password'}
               </button>
-            ) : authMode !== 'reset' ? (
-              <div>
-                {authMode === 'login' ? "Don't have a player profile yet?" : 'Already registered?'}{' '}
+            </form>
+
+            <div className="mt-6 text-center text-xs text-slate-400 space-y-2">
+              {authMode === 'forgot' ? (
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthMode(authMode === 'login' ? 'signup' : 'login');
+                    setAuthMode('login');
                     setAuthError('');
                     setAuthSuccess('');
                   }}
                   className="text-blue-400 font-bold hover:underline"
                 >
-                  {authMode === 'login' ? 'Sign Up' : 'Log In'}
+                  &larr; Back to Sign In
                 </button>
-              </div>
-            ) : null}
+              ) : authMode !== 'reset' ? (
+                <div>
+                  {authMode === 'login' ? "Don't have a player profile yet?" : 'Already registered?'}{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode(authMode === 'login' ? 'signup' : 'login');
+                      setAuthError('');
+                      setAuthSuccess('');
+                    }}
+                    className="text-blue-400 font-bold hover:underline"
+                  >
+                    {authMode === 'login' ? 'Sign Up' : 'Log In'}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* RIGHT SPONSOR CARD: jac.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+              Proudly Sponsored By
+            </span>
+            <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+              <img
+                src={SPONSOR_LOGOS.jac}
+                alt="Sponsor"
+                onError={handleSponsorImgError}
+                className="max-h-full max-w-full w-auto h-auto object-contain"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -2799,7 +2844,7 @@ export default function App() {
           </div>
         ) : (
           /* View 2: Tabbed League Workspace ("Pick Teams" | "Standings" | "Message Board") */
-          <main className="p-3 sm:p-4 md:p-6 max-w-6xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
+          <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
             {/* 24-Hour Round Closing Reminder Banner */}
             {isClosingWithin24Hours && !isCurrentRoundLocked && (
               <div
@@ -2968,529 +3013,558 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS + EXPLICIT "SAVE PICK" BAR
+                TAB 1: HEAD-TO-HEAD MATCHUPS + SAVE PICK + BLENDSMITHS SIDE BANNER
             =============================================================== */}
             {activeTab === 'picks' && (
-              <>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-900/80 border border-slate-800 p-3 sm:px-4 sm:py-2.5 rounded-xl gap-2.5">
-                  <div className="flex items-center justify-between sm:justify-start gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Calendar className="w-4 h-4 text-blue-400 shrink-0" />
-                      <span className="font-black text-xs sm:text-sm text-white truncate">
-                        Round {currentRound} ({getRoundBracketLabel(currentRound)})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {currentCycleNumber > 1 && (
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-600/60 text-emerald-300">
-                          Cycle {currentCycleNumber} • Pool Reset
+              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px] gap-4 items-start">
+                <div className="space-y-3.5 min-w-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-900/80 border border-slate-800 p-3 sm:px-4 sm:py-2.5 rounded-xl gap-2.5">
+                    <div className="flex items-center justify-between sm:justify-start gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Calendar className="w-4 h-4 text-blue-400 shrink-0" />
+                        <span className="font-black text-xs sm:text-sm text-white truncate">
+                          Round {currentRound} ({getRoundBracketLabel(currentRound)})
                         </span>
-                      )}
-                      <span className="text-[11px] sm:text-xs text-slate-400">
-                        {currentCyclePicks.length}/{teams.length} used
-                      </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {currentCycleNumber > 1 && (
+                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-600/60 text-emerald-300">
+                            Cycle {currentCycleNumber} • Pool Reset
+                          </span>
+                        )}
+                        <span className="text-[11px] sm:text-xs text-slate-400">
+                          {currentCyclePicks.length}/{teams.length} used
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={syncingFixtures}
+                          onClick={() => syncLiveFixtures(activeEntry.league, teams, false)}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs font-bold text-slate-200 transition"
+                          title="Refresh official fixture dates, kickoff times & scores"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 text-blue-400 ${
+                              syncingFixtures ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>{syncingFixtures ? 'Syncing...' : 'Sync'}</span>
+                        </button>
+
+                        {/* EPL Wildcard Draw Shield Toggle */}
+                        {isEplWildcardLeague && activeRoundPick && !activeDraftPick && !isCurrentRoundLocked && (
+                          <button
+                            type="button"
+                            disabled={pickBusy || !canToggleDrawShield}
+                            onClick={handleToggleDrawShield}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition ${
+                              isShieldActiveThisRound
+                                ? 'bg-sky-600 border-sky-400 text-white shadow'
+                                : canToggleDrawShield
+                                ? 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-700/70 text-sky-200'
+                                : 'bg-slate-900 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
+                            }`}
+                            title="Protect your life if your EPL team draws"
+                          >
+                            <Shield className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {isShieldActiveThisRound
+                                ? 'Draw Shield ON'
+                                : `Draw Shield (${myDrawShieldsRemaining})`}
+                            </span>
+                          </button>
+                        )}
+
+                        {activeRoundPick && !isCurrentRoundLocked && (
+                          <button
+                            type="button"
+                            disabled={pickBusy}
+                            onClick={handleClearPick}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 disabled:opacity-50 border border-rose-700/70 text-xs font-bold text-rose-200 transition"
+                            title={`Remove ${activeRoundPick.team_name} from Round ${currentRound}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            <span className="truncate max-w-[110px] sm:max-w-none">
+                              {pickBusy ? 'Clearing...' : `Clear (${activeRoundPick.team_name})`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Prev + Direct Round Dropdown + Next */}
+                      <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentRound((r) => Math.max(1, r - 1));
+                            setDraftPick(null);
+                            setStatusMessage('');
+                          }}
+                          disabled={currentRound === 1}
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-xs font-bold rounded-lg transition shrink-0"
+                        >
+                          Prev
+                        </button>
+
+                        <select
+                          value={currentRound}
+                          onChange={(e) => {
+                            setCurrentRound(Number(e.target.value));
+                            setDraftPick(null);
+                            setStatusMessage('');
+                          }}
+                          aria-label="Select Round from Dropdown"
+                          className="flex-1 sm:flex-initial min-w-0 bg-slate-950 border border-slate-700 hover:border-blue-500 rounded-lg px-2 py-1.5 text-base sm:text-xs font-bold text-blue-300 focus:outline-none focus:border-blue-500 cursor-pointer"
+                        >
+                          {dropdownRounds.map((rNum) => {
+                            const roundPick = picks.find((p) => Number(p.round) === rNum);
+                            return (
+                              <option key={rNum} value={rNum} className="bg-slate-900 text-white">
+                                R{rNum} ({getRoundBracketLabel(rNum, true)})
+                                {roundPick ? ` • ${roundPick.team_name}` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentRound((r) => r + 1);
+                            setDraftPick(null);
+                            setStatusMessage('');
+                          }}
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-bold rounded-lg transition shrink-0"
+                        >
+                          Next
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={syncingFixtures}
-                        onClick={() => syncLiveFixtures(activeEntry.league, teams, false)}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs font-bold text-slate-200 transition"
-                        title="Refresh official fixture dates, kickoff times & scores"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 text-blue-400 ${
-                            syncingFixtures ? 'animate-spin' : ''
-                          }`}
-                        />
-                        <span>{syncingFixtures ? 'Syncing...' : 'Sync'}</span>
-                      </button>
-
-                      {/* EPL Wildcard Draw Shield Toggle */}
-                      {isEplWildcardLeague && activeRoundPick && !activeDraftPick && !isCurrentRoundLocked && (
-                        <button
-                          type="button"
-                          disabled={pickBusy || !canToggleDrawShield}
-                          onClick={handleToggleDrawShield}
-                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition ${
-                            isShieldActiveThisRound
-                              ? 'bg-sky-600 border-sky-400 text-white shadow'
-                              : canToggleDrawShield
-                              ? 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-700/70 text-sky-200'
-                              : 'bg-slate-900 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
-                          }`}
-                          title="Protect your life if your EPL team draws"
-                        >
-                          <Shield className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {isShieldActiveThisRound
-                              ? 'Draw Shield ON'
-                              : `Draw Shield (${myDrawShieldsRemaining})`}
-                          </span>
-                        </button>
-                      )}
-
-                      {activeRoundPick && !isCurrentRoundLocked && (
-                        <button
-                          type="button"
-                          disabled={pickBusy}
-                          onClick={handleClearPick}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 disabled:opacity-50 border border-rose-700/70 text-xs font-bold text-rose-200 transition"
-                          title={`Remove ${activeRoundPick.team_name} from Round ${currentRound}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                          <span className="truncate max-w-[110px] sm:max-w-none">
-                            {pickBusy ? 'Clearing...' : `Clear (${activeRoundPick.team_name})`}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Prev + Direct Round Dropdown + Next */}
-                    <div className="flex items-center gap-1.5 w-full sm:w-auto">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentRound((r) => Math.max(1, r - 1));
-                          setDraftPick(null);
-                          setStatusMessage('');
-                        }}
-                        disabled={currentRound === 1}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-xs font-bold rounded-lg transition shrink-0"
-                      >
-                        Prev
-                      </button>
-
-                      <select
-                        value={currentRound}
-                        onChange={(e) => {
-                          setCurrentRound(Number(e.target.value));
-                          setDraftPick(null);
-                          setStatusMessage('');
-                        }}
-                        aria-label="Select Round from Dropdown"
-                        className="flex-1 sm:flex-initial min-w-0 bg-slate-950 border border-slate-700 hover:border-blue-500 rounded-lg px-2 py-1.5 text-base sm:text-xs font-bold text-blue-300 focus:outline-none focus:border-blue-500 cursor-pointer"
-                      >
-                        {dropdownRounds.map((rNum) => {
-                          const roundPick = picks.find((p) => Number(p.round) === rNum);
-                          return (
-                            <option key={rNum} value={rNum} className="bg-slate-900 text-white">
-                              R{rNum} ({getRoundBracketLabel(rNum, true)})
-                              {roundPick ? ` • ${roundPick.team_name}` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentRound((r) => r + 1);
-                          setDraftPick(null);
-                          setStatusMessage('');
-                        }}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-bold rounded-lg transition shrink-0"
-                      >
-                        Next
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* EXPLICIT SAVE PICK CONFIRMATION BAR */}
-                {!isCurrentRoundLocked && areRoundFixturesReleased && (
-                  activeDraftPick ? (
-                    <div className="bg-amber-950/80 border-2 border-amber-400 rounded-xl p-3 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-lg">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 animate-pulse" />
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-black text-white truncate">
-                            Unsaved Selection: <span className="text-amber-300">{activeDraftPick.team_name}</span>
-                          </div>
-                          <div className="text-[11px] text-amber-200/80">
-                            Click <strong>Save Pick</strong> to confirm your tip for Round {currentRound} ({getRoundBracketLabel(currentRound)}).
+                  {/* EXPLICIT SAVE PICK CONFIRMATION BAR */}
+                  {!isCurrentRoundLocked && areRoundFixturesReleased && (
+                    activeDraftPick ? (
+                      <div className="bg-amber-950/80 border-2 border-amber-400 rounded-xl p-3 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-lg">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 animate-pulse" />
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-black text-white truncate">
+                              Unsaved Selection: <span className="text-amber-300">{activeDraftPick.team_name}</span>
+                            </div>
+                            <div className="text-[11px] text-amber-200/80">
+                              Click <strong>Save Pick</strong> to confirm your tip for Round {currentRound} ({getRoundBracketLabel(currentRound)}).
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={pickBusy}
-                          onClick={() => setDraftPick(null)}
-                          className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300 transition"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={pickBusy}
-                          onClick={handleConfirmSavePick}
-                          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-black shadow-md transition"
-                        >
-                          <Save className="w-4 h-4 shrink-0" />
-                          <span>{pickBusy ? 'Saving...' : `Save Pick (${activeDraftPick.team_name})`}</span>
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={pickBusy}
+                            onClick={() => setDraftPick(null)}
+                            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300 transition"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pickBusy}
+                            onClick={handleConfirmSavePick}
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-black shadow-md transition"
+                          >
+                            <Save className="w-4 h-4 shrink-0" />
+                            <span>{pickBusy ? 'Saving...' : `Save Pick (${activeDraftPick.team_name})`}</span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ) : activeRoundPick ? (
-                    <div className="bg-blue-950/40 border border-blue-700/60 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="text-slate-200 truncate">
-                          Saved Pick for Round {currentRound}:{' '}
-                          <strong className="text-white">{activeRoundPick.team_name}</strong>
+                    ) : activeRoundPick ? (
+                      <div className="bg-blue-950/40 border border-blue-700/60 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span className="text-slate-200 truncate">
+                            Saved Pick for Round {currentRound}:{' '}
+                            <strong className="text-white">{activeRoundPick.team_name}</strong>
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shrink-0">
+                          Saved ✓
                         </span>
                       </div>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shrink-0">
-                        Saved ✓
-                      </span>
+                    ) : (
+                      <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-slate-400 flex items-center gap-2">
+                        <span>
+                          Tap a club below to select it, then click <strong className="text-emerald-300">Save Pick</strong> to confirm your tip.
+                        </span>
+                      </div>
+                    )
+                  )}
+
+                  {/* Loading Skeleton vs. Matchup Cards vs. Not Released Notice */}
+                  {loading && roundMatches.length === 0 ? (
+                    <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center">
+                      <RefreshCw className="w-6 h-6 text-blue-400 animate-spin mx-auto mb-2" />
+                      <p className="text-xs font-bold text-slate-300">Loading matchups...</p>
+                    </div>
+                  ) : !areRoundFixturesReleased ? (
+                    <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 sm:p-8 text-center space-y-2.5">
+                      <div className="w-10 h-10 rounded-xl bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+                        <Calendar className="w-5 h-5" />
+                      </div>
+                      <h3 className="font-black text-sm sm:text-base text-white">
+                        Fixtures Not Released Yet for Round {currentRound} (
+                        {getRoundBracketLabel(currentRound)})
+                      </h3>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+                        Official matchups and broadcast kickoff times for{' '}
+                        <strong className="text-slate-200">
+                          {getRoundBracketLabel(currentRound)}
+                        </strong>{' '}
+                        haven&apos;t been published yet. Click{' '}
+                        <strong className="text-blue-300">Sync</strong> to pull the latest schedule.
+                      </p>
                     </div>
                   ) : (
-                    <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-slate-400 flex items-center gap-2">
-                      <span>
-                        Tap a club below to select it, then click <strong className="text-emerald-300">Save Pick</strong> to confirm your tip.
-                      </span>
-                    </div>
-                  )
-                )}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
+                      {roundMatches.map((match) => {
+                        const { home, away, kickoffUTC, status, winnerShortCode, isDraw } = match;
+                        const localGameTime = formatLocalKickoff(kickoffUTC);
+                        const isFinished = status === 'FINISHED';
 
-                {/* Loading Skeleton vs. Matchup Cards vs. Not Released Notice */}
-                {loading && roundMatches.length === 0 ? (
-                  <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center">
-                    <RefreshCw className="w-6 h-6 text-blue-400 animate-spin mx-auto mb-2" />
-                    <p className="text-xs font-bold text-slate-300">Loading matchups...</p>
-                  </div>
-                ) : !areRoundFixturesReleased ? (
-                  <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 sm:p-8 text-center space-y-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
-                      <Calendar className="w-5 h-5" />
-                    </div>
-                    <h3 className="font-black text-sm sm:text-base text-white">
-                      Fixtures Not Released Yet for Round {currentRound} (
-                      {getRoundBracketLabel(currentRound)})
-                    </h3>
-                    <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-                      Official matchups and broadcast kickoff times for{' '}
-                      <strong className="text-slate-200">
-                        {getRoundBracketLabel(currentRound)}
-                      </strong>{' '}
-                      haven&apos;t been published yet. Click{' '}
-                      <strong className="text-blue-300">Sync</strong> to pull the latest schedule.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
-                    {roundMatches.map((match) => {
-                      const { home, away, kickoffUTC, status, winnerShortCode, isDraw } = match;
-                      const localGameTime = formatLocalKickoff(kickoffUTC);
-                      const isFinished = status === 'FINISHED';
+                        const homeUsedRound = teamRoundMap.get(String(home.id));
+                        const homeSavedHere = homeUsedRound === Number(currentRound);
+                        const homeStagedHere =
+                          activeDraftPick && String(activeDraftPick.team_id) === String(home.id);
+                        const homeUsedElsewhere =
+                          homeUsedRound !== undefined && !homeSavedHere;
 
-                      const homeUsedRound = teamRoundMap.get(String(home.id));
-                      const homeSavedHere = homeUsedRound === Number(currentRound);
-                      const homeStagedHere =
-                        activeDraftPick && String(activeDraftPick.team_id) === String(home.id);
-                      const homeUsedElsewhere =
-                        homeUsedRound !== undefined && !homeSavedHere;
+                        const awayUsedRound = teamRoundMap.get(String(away.id));
+                        const awaySavedHere = awayUsedRound === Number(currentRound);
+                        const awayStagedHere =
+                          activeDraftPick && String(activeDraftPick.team_id) === String(away.id);
+                        const awayUsedElsewhere =
+                          awayUsedRound !== undefined && !awaySavedHere;
 
-                      const awayUsedRound = teamRoundMap.get(String(away.id));
-                      const awaySavedHere = awayUsedRound === Number(currentRound);
-                      const awayStagedHere =
-                        activeDraftPick && String(activeDraftPick.team_id) === String(away.id);
-                      const awayUsedElsewhere =
-                        awayUsedRound !== undefined && !awaySavedHere;
+                        const gameStarted = nowTick >= kickoffUTC.getTime();
+                        const roundLocked = isCurrentRoundLocked || gameStarted;
 
-                      const gameStarted = nowTick >= kickoffUTC.getTime();
-                      const roundLocked = isCurrentRoundLocked || gameStarted;
+                        // Determine if player's pick in this match won (green) or lost (red)
+                        const pickStatus = activeRoundPick?.status;
+                        const homePickWon =
+                          homeSavedHere &&
+                          (pickStatus === 'win' ||
+                            (isFinished &&
+                              ((!isDraw && winnerShortCode === home.short_code) ||
+                                (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
+                        const homePickLost =
+                          homeSavedHere &&
+                          (pickStatus === 'loss' || (isFinished && !homePickWon));
 
-                      // Determine if player's pick in this match won (green) or lost (red)
-                      const pickStatus = activeRoundPick?.status;
-                      const homePickWon =
-                        homeSavedHere &&
-                        (pickStatus === 'win' ||
-                          (isFinished &&
-                            ((!isDraw && winnerShortCode === home.short_code) ||
-                              (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
-                      const homePickLost =
-                        homeSavedHere &&
-                        (pickStatus === 'loss' || (isFinished && !homePickWon));
+                        const awayPickWon =
+                          awaySavedHere &&
+                          (pickStatus === 'win' ||
+                            (isFinished &&
+                              ((!isDraw && winnerShortCode === away.short_code) ||
+                                (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
+                        const awayPickLost =
+                          awaySavedHere &&
+                          (pickStatus === 'loss' || (isFinished && !awayPickWon));
 
-                      const awayPickWon =
-                        awaySavedHere &&
-                        (pickStatus === 'win' ||
-                          (isFinished &&
-                            ((!isDraw && winnerShortCode === away.short_code) ||
-                              (isDraw && activeEntry.league === 'EPL' && activeRoundPick?.draw_shield_used))));
-                      const awayPickLost =
-                        awaySavedHere &&
-                        (pickStatus === 'loss' || (isFinished && !awayPickWon));
+                        const cardWon = homePickWon || awayPickWon;
+                        const cardLost = homePickLost || awayPickLost;
+                        const cardStaged = homeStagedHere || awayStagedHere;
 
-                      const cardWon = homePickWon || awayPickWon;
-                      const cardLost = homePickLost || awayPickLost;
-                      const cardStaged = homeStagedHere || awayStagedHere;
-
-                      return (
-                        <div
-                          key={match.id}
-                          className={`bg-slate-900 border rounded-xl overflow-hidden transition w-full min-w-0 ${
-                            cardWon
-                              ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-lg'
-                              : cardLost
-                              ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
-                              : cardStaged
-                              ? 'border-amber-400 ring-1 ring-amber-400/60 shadow-lg'
-                              : homeSavedHere || awaySavedHere
-                              ? 'border-blue-500/80 ring-1 ring-blue-500/40 shadow-lg'
-                              : 'border-slate-800'
-                          }`}
-                        >
-                          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch">
-                            {/* HOME TEAM BUTTON (LEFT) */}
-                            <button
-                              type="button"
-                              disabled={
-                                pickBusy ||
-                                homeUsedElsewhere ||
-                                roundLocked ||
-                                activeEntry.remainingLives <= 0
-                              }
-                              onClick={() =>
-                                handleStageTeamPick(home, `vs ${away.short_code} (Home)`)
-                              }
-                              className={`p-2.5 sm:p-3 flex items-center gap-2 text-left transition min-w-0 ${
-                                homePickWon
-                                  ? 'bg-emerald-950/90 text-white'
-                                  : homePickLost
-                                  ? 'bg-rose-950/90 text-white'
-                                  : homeStagedHere
-                                  ? 'bg-amber-950/85 text-white'
-                                  : homeSavedHere
-                                  ? 'bg-blue-950/90 text-white'
-                                  : homeUsedElsewhere
-                                  ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
-                                  : roundLocked
-                                  ? 'opacity-65 cursor-not-allowed'
-                                  : 'hover:bg-slate-800/80 active:bg-slate-800'
-                              }`}
-                            >
-                              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 p-1 flex items-center justify-center overflow-hidden border border-slate-700/60 shrink-0">
-                                {home.logo_url ? (
-                                  <img
-                                    src={home.logo_url}
-                                    alt={home.name}
-                                    className="w-full h-full object-contain"
-                                    onError={handleLogoError}
-                                  />
-                                ) : (
-                                  <span className="font-mono text-[10px] font-bold text-slate-400">
-                                    {home.short_code}
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-                                    Home
-                                  </span>
-                                  {homePickWon ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  ) : homePickLost ? (
-                                    <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
-                                  ) : homeStagedHere ? (
-                                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                  ) : homeSavedHere ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                  ) : null}
-                                  {isFinished && winnerShortCode === home.short_code && (
-                                    <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
-                                      WIN
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="font-bold text-xs sm:text-sm text-white truncate">
-                                  {home.name}
-                                </div>
-                                <div className="text-[10px] font-semibold mt-0.5 truncate">
-                                  {homePickWon ? (
-                                    <span className="text-emerald-300 font-black uppercase">
-                                      Correct ✓
-                                    </span>
-                                  ) : homePickLost ? (
-                                    <span className="text-rose-300 font-black uppercase">
-                                      Wrong ✕
-                                    </span>
-                                  ) : homeStagedHere ? (
-                                    <span className="text-amber-300 font-bold">
-                                      Unsaved — Click Save Pick
-                                    </span>
-                                  ) : homeSavedHere ? (
-                                    <span className="text-blue-300 font-bold">
-                                      {roundLocked ? 'Locked In' : 'Saved ✓'}
-                                    </span>
-                                  ) : homeUsedElsewhere ? (
-                                    <span className="text-amber-500/80">
-                                      Used R{homeUsedRound}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-500">{home.short_code}</span>
-                                  )}
-                                </div>
-                              </div>
-                            </button>
-
-                            {/* CENTER "V" DIVIDER */}
-                            <div className="flex items-center justify-center px-1.5 sm:px-2 bg-slate-950/50 border-x border-slate-800/70">
-                              <span className="text-[11px] font-black uppercase text-slate-500">
-                                {isFinished ? 'FT' : 'v'}
-                              </span>
-                            </div>
-
-                            {/* AWAY TEAM BUTTON (RIGHT) */}
-                            <button
-                              type="button"
-                              disabled={
-                                pickBusy ||
-                                awayUsedElsewhere ||
-                                roundLocked ||
-                                activeEntry.remainingLives <= 0
-                              }
-                              onClick={() =>
-                                handleStageTeamPick(away, `@ ${home.short_code} (Away)`)
-                              }
-                              className={`p-2.5 sm:p-3 flex items-center justify-end gap-2 text-right transition min-w-0 ${
-                                awayPickWon
-                                  ? 'bg-emerald-950/90 text-white'
-                                  : awayPickLost
-                                  ? 'bg-rose-950/90 text-white'
-                                  : awayStagedHere
-                                  ? 'bg-amber-950/85 text-white'
-                                  : awaySavedHere
-                                  ? 'bg-blue-950/90 text-white'
-                                  : awayUsedElsewhere
-                                  ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
-                                  : roundLocked
-                                  ? 'opacity-65 cursor-not-allowed'
-                                  : 'hover:bg-slate-800/80 active:bg-slate-800'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-end gap-1">
-                                  {isFinished && winnerShortCode === away.short_code && (
-                                    <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
-                                      WIN
-                                    </span>
-                                  )}
-                                  {awayPickWon ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  ) : awayPickLost ? (
-                                    <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
-                                  ) : awayStagedHere ? (
-                                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                  ) : awaySavedHere ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                  ) : null}
-                                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-                                    Away
-                                  </span>
-                                </div>
-                                <div className="font-bold text-xs sm:text-sm text-white truncate">
-                                  {away.name}
-                                </div>
-                                <div className="text-[10px] font-semibold mt-0.5 truncate">
-                                  {awayPickWon ? (
-                                    <span className="text-emerald-300 font-black uppercase">
-                                      Correct ✓
-                                    </span>
-                                  ) : awayPickLost ? (
-                                    <span className="text-rose-300 font-black uppercase">
-                                      Wrong ✕
-                                    </span>
-                                  ) : awayStagedHere ? (
-                                    <span className="text-amber-300 font-bold">
-                                      Unsaved — Click Save Pick
-                                    </span>
-                                  ) : awaySavedHere ? (
-                                    <span className="text-blue-300 font-bold">
-                                      {roundLocked ? 'Locked In' : 'Saved ✓'}
-                                    </span>
-                                  ) : awayUsedElsewhere ? (
-                                    <span className="text-amber-500/80">
-                                      Used R{awayUsedRound}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-500">{away.short_code}</span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 p-1 flex items-center justify-center overflow-hidden border border-slate-700/60 shrink-0">
-                                {away.logo_url ? (
-                                  <img
-                                    src={away.logo_url}
-                                    alt={away.name}
-                                    className="w-full h-full object-contain"
-                                    onError={handleLogoError}
-                                  />
-                                ) : (
-                                  <span className="font-mono text-[10px] font-bold text-slate-400">
-                                    {away.short_code}
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                          </div>
-
-                          {/* Bottom Footer Bar: Local Date & Time OR Final Result */}
+                        return (
                           <div
-                            className={`px-3 py-1.5 border-t flex items-center justify-center gap-1.5 text-[11px] ${
+                            key={match.id}
+                            className={`bg-slate-900 border rounded-xl overflow-hidden transition w-full min-w-0 ${
                               cardWon
-                                ? 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200 font-bold'
+                                ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-lg'
                                 : cardLost
-                                ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
-                                : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
+                                ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
+                                : cardStaged
+                                ? 'border-amber-400 ring-1 ring-amber-400/60 shadow-lg'
+                                : homeSavedHere || awaySavedHere
+                                ? 'border-blue-500/80 ring-1 ring-blue-500/40 shadow-lg'
+                                : 'border-slate-800'
                             }`}
                           >
-                            <Clock className="w-3 h-3 opacity-75 shrink-0" />
-                            <span>
-                              {isFinished
-                                ? isDraw
-                                  ? 'Full Time — Draw'
-                                  : `Full Time — ${winnerShortCode} Won`
-                                : localGameTime}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch">
+                              {/* HOME TEAM BUTTON (LEFT) */}
+                              <button
+                                type="button"
+                                disabled={
+                                  pickBusy ||
+                                  homeUsedElsewhere ||
+                                  roundLocked ||
+                                  activeEntry.remainingLives <= 0
+                                }
+                                onClick={() =>
+                                  handleStageTeamPick(home, `vs ${away.short_code} (Home)`)
+                                }
+                                className={`p-2.5 sm:p-3 flex items-center gap-2 text-left transition min-w-0 ${
+                                  homePickWon
+                                    ? 'bg-emerald-950/90 text-white'
+                                    : homePickLost
+                                    ? 'bg-rose-950/90 text-white'
+                                    : homeStagedHere
+                                    ? 'bg-amber-950/85 text-white'
+                                    : homeSavedHere
+                                    ? 'bg-blue-950/90 text-white'
+                                    : homeUsedElsewhere
+                                    ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
+                                    : roundLocked
+                                    ? 'opacity-65 cursor-not-allowed'
+                                    : 'hover:bg-slate-800/80 active:bg-slate-800'
+                                }`}
+                              >
+                                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 p-1 flex items-center justify-center overflow-hidden border border-slate-700/60 shrink-0">
+                                  {home.logo_url ? (
+                                    <img
+                                      src={home.logo_url}
+                                      alt={home.name}
+                                      className="w-full h-full object-contain"
+                                      onError={handleLogoError}
+                                    />
+                                  ) : (
+                                    <span className="font-mono text-[10px] font-bold text-slate-400">
+                                      {home.short_code}
+                                    </span>
+                                  )}
+                                </div>
 
-                {/* Bye Club Notice */}
-                {roundByeTeam && (
-                  <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                    <div className="flex items-center gap-2">
-                      {roundByeTeam.logo_url && (
-                        <img
-                          src={roundByeTeam.logo_url}
-                          alt={roundByeTeam.name}
-                          className="w-5 h-5 object-contain opacity-60 shrink-0"
-                          onError={handleLogoError}
-                        />
-                      )}
-                      <span>
-                        <strong className="text-slate-300">{roundByeTeam.name}</strong> has a{' '}
-                        <span className="font-bold uppercase text-amber-400/90">Bye</span> in Round{' '}
-                        {currentRound} ({getRoundBracketLabel(currentRound)})
-                      </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                      Home
+                                    </span>
+                                    {homePickWon ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    ) : homePickLost ? (
+                                      <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
+                                    ) : homeStagedHere ? (
+                                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    ) : homeSavedHere ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                                    ) : null}
+                                    {isFinished && winnerShortCode === home.short_code && (
+                                      <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
+                                        WIN
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="font-bold text-xs sm:text-sm text-white truncate">
+                                    {home.name}
+                                  </div>
+                                  <div className="text-[10px] font-semibold mt-0.5 truncate">
+                                    {homePickWon ? (
+                                      <span className="text-emerald-300 font-black uppercase">
+                                        Correct ✓
+                                      </span>
+                                    ) : homePickLost ? (
+                                      <span className="text-rose-300 font-black uppercase">
+                                        Wrong ✕
+                                      </span>
+                                    ) : homeStagedHere ? (
+                                      <span className="text-amber-300 font-bold">
+                                        Unsaved — Click Save Pick
+                                      </span>
+                                    ) : homeSavedHere ? (
+                                      <span className="text-blue-300 font-bold">
+                                        {roundLocked ? 'Locked In' : 'Saved ✓'}
+                                      </span>
+                                    ) : homeUsedElsewhere ? (
+                                      <span className="text-amber-500/80">
+                                        Used R{homeUsedRound}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-500">{home.short_code}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </button>
+
+                              {/* CENTER "V" DIVIDER */}
+                              <div className="flex items-center justify-center px-1.5 sm:px-2 bg-slate-950/50 border-x border-slate-800/70">
+                                <span className="text-[11px] font-black uppercase text-slate-500">
+                                  {isFinished ? 'FT' : 'v'}
+                                </span>
+                              </div>
+
+                              {/* AWAY TEAM BUTTON (RIGHT) */}
+                              <button
+                                type="button"
+                                disabled={
+                                  pickBusy ||
+                                  awayUsedElsewhere ||
+                                  roundLocked ||
+                                  activeEntry.remainingLives <= 0
+                                }
+                                onClick={() =>
+                                  handleStageTeamPick(away, `@ ${home.short_code} (Away)`)
+                                }
+                                className={`p-2.5 sm:p-3 flex items-center justify-end gap-2 text-right transition min-w-0 ${
+                                  awayPickWon
+                                    ? 'bg-emerald-950/90 text-white'
+                                    : awayPickLost
+                                    ? 'bg-rose-950/90 text-white'
+                                    : awayStagedHere
+                                    ? 'bg-amber-950/85 text-white'
+                                    : awaySavedHere
+                                    ? 'bg-blue-950/90 text-white'
+                                    : awayUsedElsewhere
+                                    ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
+                                    : roundLocked
+                                    ? 'opacity-65 cursor-not-allowed'
+                                    : 'hover:bg-slate-800/80 active:bg-slate-800'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-end gap-1">
+                                    {isFinished && winnerShortCode === away.short_code && (
+                                      <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
+                                        WIN
+                                      </span>
+                                    )}
+                                    {awayPickWon ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    ) : awayPickLost ? (
+                                      <X className="w-3.5 h-3.5 text-rose-400 stroke-[3] shrink-0" />
+                                    ) : awayStagedHere ? (
+                                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    ) : awaySavedHere ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                                    ) : null}
+                                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                      Away
+                                    </span>
+                                  </div>
+                                  <div className="font-bold text-xs sm:text-sm text-white truncate">
+                                    {away.name}
+                                  </div>
+                                  <div className="text-[10px] font-semibold mt-0.5 truncate">
+                                    {awayPickWon ? (
+                                      <span className="text-emerald-300 font-black uppercase">
+                                        Correct ✓
+                                      </span>
+                                    ) : awayPickLost ? (
+                                      <span className="text-rose-300 font-black uppercase">
+                                        Wrong ✕
+                                      </span>
+                                    ) : awayStagedHere ? (
+                                      <span className="text-amber-300 font-bold">
+                                        Unsaved — Click Save Pick
+                                      </span>
+                                    ) : awaySavedHere ? (
+                                      <span className="text-blue-300 font-bold">
+                                        {roundLocked ? 'Locked In' : 'Saved ✓'}
+                                      </span>
+                                    ) : awayUsedElsewhere ? (
+                                      <span className="text-amber-500/80">
+                                        Used R{awayUsedRound}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-500">{away.short_code}</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 p-1 flex items-center justify-center overflow-hidden border border-slate-700/60 shrink-0">
+                                  {away.logo_url ? (
+                                    <img
+                                      src={away.logo_url}
+                                      alt={away.name}
+                                      className="w-full h-full object-contain"
+                                      onError={handleLogoError}
+                                    />
+                                  ) : (
+                                    <span className="font-mono text-[10px] font-bold text-slate-400">
+                                      {away.short_code}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </div>
+
+                            {/* Bottom Footer Bar: Local Date & Time OR Final Result */}
+                            <div
+                              className={`px-3 py-1.5 border-t flex items-center justify-center gap-1.5 text-[11px] ${
+                                cardWon
+                                  ? 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200 font-bold'
+                                  : cardLost
+                                  ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
+                                  : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
+                              }`}
+                            >
+                              <Clock className="w-3 h-3 opacity-75 shrink-0" />
+                              <span>
+                                {isFinished
+                                  ? isDraw
+                                    ? 'Full Time — Draw'
+                                    : `Full Time — ${winnerShortCode} Won`
+                                  : localGameTime}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <span className="text-[11px] text-slate-500">Not available to pick</span>
-                  </div>
-                )}
-              </>
+                  )}
+
+                  {/* Bye Club Notice */}
+                  {roundByeTeam && (
+                    <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                      <div className="flex items-center gap-2">
+                        {roundByeTeam.logo_url && (
+                          <img
+                            src={roundByeTeam.logo_url}
+                            alt={roundByeTeam.name}
+                            className="w-5 h-5 object-contain opacity-60 shrink-0"
+                            onError={handleLogoError}
+                          />
+                        )}
+                        <span>
+                          <strong className="text-slate-300">{roundByeTeam.name}</strong> has a{' '}
+                          <span className="font-bold uppercase text-amber-400/90">Bye</span> in Round{' '}
+                          {currentRound} ({getRoundBracketLabel(currentRound)})
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500">Not available to pick</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* SIDE SPONSOR BANNER: smi.png (Clickable link to Blendsmiths, natural aspect ratio without distortion) */}
+                <aside className="w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20">
+                  <a
+                    href={SPONSOR_LOGOS.blendsmithsLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-amber-500/60 rounded-2xl p-4 shadow-xl transition group text-center"
+                    title="Visit Blendsmiths"
+                  >
+                    <div className="flex items-center justify-center gap-1 text-[10px] font-black uppercase tracking-[0.18em] text-amber-400/90 mb-3">
+                      <span>League Partner</span>
+                      <ExternalLink className="w-3 h-3 opacity-75 group-hover:opacity-100 transition" />
+                    </div>
+                    <div className="w-full flex items-center justify-center bg-slate-950/75 rounded-xl p-3 border border-slate-800/80">
+                      <img
+                        src={SPONSOR_LOGOS.smi}
+                        alt="Blendsmiths"
+                        onError={handleSponsorImgError}
+                        className="w-full max-w-[180px] xl:max-w-full max-h-48 xl:max-h-72 h-auto object-contain mx-auto"
+                      />
+                    </div>
+                    <div className="mt-2.5 text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 transition">
+                      Visit Blendsmiths &rarr;
+                    </div>
+                  </a>
+                </aside>
+              </div>
             )}
 
             {/* ===============================================================
