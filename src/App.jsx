@@ -2241,8 +2241,8 @@ export default function App() {
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5 sm:mb-3">
               Proudly Sponsored By
             </span>
-            <div className="w-full grid grid-cols-2 lg:flex lg:flex-col gap-2.5 sm:gap-3">
-              <div className="w-full h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
+            <div className="w-full flex flex-row lg:flex-col items-stretch gap-2.5 sm:gap-3">
+              <div className="flex-1 min-w-0 h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
                 <img
                   src={bleLogo}
                   alt="Sponsor"
@@ -2250,7 +2250,7 @@ export default function App() {
                   className="max-h-full max-w-full w-auto h-auto object-contain"
                 />
               </div>
-              <div className="w-full h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
+              <div className="flex-1 min-w-0 h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
                 <img
                   src={lcbLogo}
                   alt="Sponsor"
@@ -2455,13 +2455,13 @@ export default function App() {
             </div>
           </div>
 
-          {/* RIGHT SPONSOR COLUMN: Side-by-side on mobile, stacked on desktop */}
+{/* RIGHT SPONSOR COLUMN: Side-by-side on mobile, stacked on desktop */}
           <div className="w-full max-w-md lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-3.5 sm:p-4 shadow-xl shrink-0">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5 sm:mb-3">
               Proudly Sponsored By
             </span>
-            <div className="w-full grid grid-cols-2 lg:flex lg:flex-col gap-2.5 sm:gap-3">
-              <div className="w-full h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
+            <div className="w-full flex flex-row lg:flex-col items-stretch gap-2.5 sm:gap-3">
+              <div className="flex-1 min-w-0 h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
                 <img
                   src={jacLogo}
                   alt="Sponsor"
@@ -2469,7 +2469,7 @@ export default function App() {
                   className="max-h-full max-w-full w-auto h-auto object-contain"
                 />
               </div>
-              <div className="w-full h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
+              <div className="flex-1 min-w-0 h-20 sm:h-24 lg:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-2.5 sm:p-3 border border-slate-800/70">
                 <img
                   src={tkaLogo}
                   alt="Sponsor"
@@ -2479,7 +2479,10 @@ export default function App() {
               </div>
             </div>
           </div>
+        </div>
       </div>
+    );
+  }
 
   const isSidebarOpen = sidebarHovered || sidebarPinned;
   const maxSelectableCompRounds = Math.max((teams.length || 20) * 2, 38);
