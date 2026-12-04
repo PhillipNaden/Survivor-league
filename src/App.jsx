@@ -33,7 +33,9 @@ import {
   ExternalLink,
   Copy,
   Check,
-  Share2
+  Share2,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-react';
 
 const bleLogo = '/sponsors/ble.png';
@@ -141,10 +143,57 @@ function SportBallIcon({ sport, className = 'w-4 h-4' }) {
   );
 }
 
+// Eliminated Player Face with X Eyes
+function EliminatedFaceIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <circle
+        cx="12"
+        cy="12"
+        r="9.5"
+        fill="#4C0519"
+        stroke="#FB7185"
+        strokeWidth="1.8"
+      />
+      {/* Left X eye */}
+      <path
+        d="M7.5 8.5L10.3 11.3M10.3 8.5L7.5 11.3"
+        stroke="#FDA4AF"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Right X eye */}
+      <path
+        d="M13.7 8.5L16.5 11.3M16.5 8.5L13.7 11.3"
+        stroke="#FDA4AF"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Flat/grimace mouth */}
+      <path
+        d="M8.5 16H15.5"
+        stroke="#FDA4AF"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// Visual Hearts + Red Crosses (or X-Eyes Face when eliminated)
 function LivesDisplay({ remainingLives, totalLives, size = 'sm' }) {
   const safeTotal = Math.max(Number(totalLives || 1), Number(remainingLives || 0), 1);
   const safeRemaining = Math.max(0, Number(remainingLives || 0));
   const iconClass = size === 'xs' ? 'w-3 h-3' : 'w-3.5 h-3.5';
+  const faceClass = size === 'xs' ? 'w-5 h-5' : 'w-6 h-6';
+
+  if (safeRemaining <= 0) {
+    return (
+      <div className="inline-flex items-center justify-center" title="Eliminated (0 lives left)">
+        <EliminatedFaceIcon className={faceClass} />
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex items-center gap-1" title={`${safeRemaining} of ${safeTotal} lives left`}>
@@ -562,16 +611,22 @@ export default function App() {
   const [setupStep, setSetupStep] = useState('league');
   const [selectedLeague, setSelectedLeague] = useState(null);
 
+  // Create League Form State
   const [formCompName, setFormCompName] = useState('');
   const [formInviteCode, setFormInviteCode] = useState('');
   const [formSport, setFormSport] = useState('EPL');
   const [formLives, setFormLives] = useState(3);
   const [formGameMode, setFormGameMode] = useState('standard');
   const [formDrawShields, setFormDrawShields] = useState(1);
+  const [formLogoFile, setFormLogoFile] = useState(null);
+  const [formLogoPreview, setFormLogoPreview] = useState('');
+  const [creatingLeague, setCreatingLeague] = useState(false);
   const [formError, setFormError] = useState('');
 
+  // Admin / League Management State
   const [adminBusy, setAdminBusy] = useState(false);
   const [confirmCloseComp, setConfirmCloseComp] = useState(false);
+  const [uploadingLeagueLogo, setUploadingLeagueLogo] = useState(false);
 
   const [leagueMessages, setLeagueMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
@@ -603,6 +658,76 @@ export default function App() {
   const closeMobileSidebar = () => {
     setSidebarPinned(false);
     setSidebarHovered(false);
+  };
+
+  // Upload custom league photo/logo to Supabase Storage bucket `league-logos`
+  async function uploadLeagueLogoFile(file, ownerId) {
+    if (!file || !ownerId) return null;
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    const filePath = `${ownerId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+    const { error: uploadErr } = await supabase.storage
+      .from('league-logos')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: true
+      });
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message);
+    }
+
+    const { data } = supabase.storage.from('league-logos').getPublicUrl(filePath);
+    return data?.publicUrl || null;
+  }
+
+  const handleFormLogoChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setFormError('Please choose an image smaller than 4 MB.');
+      return;
+    }
+    setFormError('');
+    setFormLogoFile(file);
+    try {
+      setFormLogoPreview(URL.createObjectURL(file));
+    } catch {
+      setFormLogoPreview('');
+    }
+  };
+
+  const handleUpdateExistingLeagueLogo = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !isLeagueCreator || !activeEntry?.compId || uploadingLeagueLogo) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setStatusMessage('Please choose a league logo image smaller than 4 MB.');
+      return;
+    }
+
+    setUploadingLeagueLogo(true);
+    try {
+      const publicUrl = await uploadLeagueLogoFile(file, session.user.id);
+      if (!publicUrl) return;
+
+      const { error } = await supabase
+        .from('leagues')
+        .update({ logo_url: publicUrl })
+        .eq('id', activeEntry.compId);
+
+      if (error) {
+        setStatusMessage(`Could not update league logo: ${error.message}`);
+        return;
+      }
+
+      setActiveEntry((prev) => (prev ? { ...prev, logoUrl: publicUrl } : prev));
+      await fetchUserProfileAndLeagues(session.user, false);
+      setStatusMessage('League logo updated!');
+    } catch (err) {
+      setStatusMessage(`Logo upload failed: ${err?.message || 'Check storage bucket setup'}`);
+    } finally {
+      setUploadingLeagueLogo(false);
+    }
   };
 
   useEffect(() => {
@@ -1073,9 +1198,9 @@ export default function App() {
   };
 
   // =========================================================================
-  // OFFICIAL FIXTURES & RESULTS SYNC (EPL + NRL + AFL Serverless Proxies)
+  // OFFICIAL FIXTURES & RESULTS SYNC (Automatic Background Sync)
   // =========================================================================
-  const syncLiveFixtures = async (sportOverride, teamsOverride, silent = false) => {
+  const syncLiveFixtures = async (sportOverride, teamsOverride, silent = true) => {
     const sportCode = sportOverride || activeEntry?.league || 'EPL';
     const activeTeamsList = teamsOverride || teams;
     const seasonInfo = getActiveSeasonInfo(sportCode);
@@ -1083,10 +1208,6 @@ export default function App() {
     if (syncingFixtures) return null;
 
     setSyncingFixtures(true);
-    if (!silent) {
-      setStatusMessage(`Syncing official ${sportCode} ${seasonInfo.label} fixtures & results...`);
-    }
-
     try {
       const endpointBySport = {
         EPL: '/api/epl-fixtures',
@@ -1152,11 +1273,6 @@ export default function App() {
       const upsertRows = Array.from(rowsMap.values());
 
       if (upsertRows.length === 0) {
-        if (!silent) {
-          setStatusMessage(
-            `No ${sportCode} ${seasonInfo.label} fixtures returned yet.`
-          );
-        }
         return null;
       }
 
@@ -1165,9 +1281,6 @@ export default function App() {
         .upsert(upsertRows, { onConflict: 'sport,round_number,home_short_code' });
 
       if (error) {
-        if (!silent) {
-          setStatusMessage(`Supabase Fixtures Save Error: ${error.message}`);
-        }
         return null;
       }
 
@@ -1180,17 +1293,8 @@ export default function App() {
         setDbFixtures(freshFixtures);
       }
 
-      if (!silent) {
-        setStatusMessage(
-          `Synced ${upsertRows.length} official ${sportCode} ${seasonInfo.label} fixtures & results!`
-        );
-      }
-
       return freshFixtures || null;
-    } catch (err) {
-      if (!silent) {
-        setStatusMessage(`Fixture sync failed: ${err?.message || 'Network error'}`);
-      }
+    } catch {
       return null;
     } finally {
       setSyncingFixtures(false);
@@ -1210,9 +1314,11 @@ export default function App() {
       startRound: Number(membership.leagues.start_round || (sportCode === 'EPL' ? 11 : 1)),
       totalLives: membership.leagues.starting_lives || 1,
       remainingLives: membership.lives,
+      memberStatus: membership.status || (Number(membership.lives) <= 0 ? 'eliminated' : 'active'),
       gameMode: membership.leagues.game_mode || 'standard',
       drawShieldsAllowed: Number(membership.leagues.draw_shields_allowed || 0),
       compName: membership.leagues.name,
+      logoUrl: membership.leagues.logo_url || null,
       inviteCode: membership.leagues.invite_code,
       compId: membership.league_id,
       createdBy: membership.leagues.created_by || null,
@@ -1262,9 +1368,11 @@ export default function App() {
         startRound: Number(comp.start_round || (sportCode === 'EPL' ? 11 : 1)),
         totalLives: comp.starting_lives,
         remainingLives: comp.starting_lives,
+        memberStatus: 'active',
         gameMode: comp.game_mode || 'standard',
         drawShieldsAllowed: shieldsForJoiner,
         compName: comp.name,
+        logoUrl: comp.logo_url || null,
         inviteCode: comp.invite_code,
         compId: comp.id,
         createdBy: comp.created_by || null,
@@ -1589,7 +1697,15 @@ export default function App() {
       setLeagueMembers(membersRes.data);
       const me = membersRes.data.find((m) => m.user_id === session?.user?.id);
       if (me) {
-        setActiveEntry((prev) => (prev ? { ...prev, remainingLives: me.lives } : prev));
+        setActiveEntry((prev) =>
+          prev
+            ? {
+                ...prev,
+                remainingLives: me.lives,
+                memberStatus: me.status || (Number(me.lives) <= 0 ? 'eliminated' : 'active')
+              }
+            : prev
+        );
       }
     }
 
@@ -1626,15 +1742,24 @@ export default function App() {
       activeEntry.createdBy === session.user.id
   );
 
+  const myMemberRow = leagueMembers.find((m) => m.user_id === session?.user?.id);
+  const isCurrentPlayerEliminated = Boolean(
+    activeEntry &&
+      (Number(activeEntry.remainingLives) <= 0 ||
+        activeEntry.memberStatus === 'eliminated' ||
+        (myMemberRow && (Number(myMemberRow.lives) <= 0 || myMemberRow.status === 'eliminated')))
+  );
+
+  // EPL Wildcard Draw Shield State
   const isEplWildcardLeague =
     activeEntry?.league === 'EPL' && activeEntry?.gameMode === 'wildcard';
-  const myMemberRow = leagueMembers.find((m) => m.user_id === session?.user?.id);
   const myDrawShieldsRemaining = Number(myMemberRow?.draw_shields_remaining ?? 0);
   const isShieldActiveThisRound = Boolean(activeRoundPick?.draw_shield_used);
   const canToggleDrawShield =
     isEplWildcardLeague &&
     Boolean(activeRoundPick) &&
     !isCurrentRoundLocked &&
+    !isCurrentPlayerEliminated &&
     (myDrawShieldsRemaining > 0 || isShieldActiveThisRound);
 
   const handleToggleDrawShield = async () => {
@@ -1682,6 +1807,11 @@ export default function App() {
       e.stopPropagation();
     }
     if (!activeRoundPick || pickBusy) return;
+
+    if (isCurrentPlayerEliminated) {
+      setStatusMessage('Eliminated: You have lost all lives and can no longer change tips.');
+      return;
+    }
 
     if (isCurrentRoundLocked) {
       setStatusMessage(
@@ -1747,8 +1877,8 @@ export default function App() {
     if (pickBusy) return;
     const teamIdStr = String(team.id);
 
-    if (activeEntry.remainingLives <= 0) {
-      setStatusMessage('Eliminated: No remaining lives.');
+    if (isCurrentPlayerEliminated) {
+      setStatusMessage('Eliminated: You have lost all lives and cannot tip any further teams.');
       return;
     }
 
@@ -1948,80 +2078,105 @@ export default function App() {
       return;
     }
 
-    const generatedCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const activeSeasonLabel = getActiveSeasonInfo(formSport).label;
-    const isWildcardEpl = formGameMode === 'wildcard' && formSport === 'EPL';
-    const shieldsCount = isWildcardEpl ? Number(formDrawShields) : 0;
+    if (creatingLeague) return;
+    setCreatingLeague(true);
 
-    const { data: existingFixtures } = await supabase
-      .from('fixtures')
-      .select('sport, round_number, kickoff_utc')
-      .eq('sport', formSport);
-
-    const detectedStartRound = detectCurrentLeagueRound(formSport, existingFixtures || []);
-
-    const { data: comp, error: compErr } = await supabase
-      .from('leagues')
-      .insert([
-        {
-          name: formCompName.trim(),
-          sport: formSport,
-          season: activeSeasonLabel,
-          start_round: detectedStartRound,
-          invite_code: generatedCode,
-          starting_lives: formLives,
-          game_mode: isWildcardEpl ? 'wildcard' : 'standard',
-          draw_shields_allowed: shieldsCount,
-          created_by: session.user.id
+    try {
+      let uploadedLogoUrl = null;
+      if (formLogoFile) {
+        try {
+          uploadedLogoUrl = await uploadLeagueLogoFile(formLogoFile, session.user.id);
+        } catch (uploadErr) {
+          setFormError(
+            `Logo upload error: ${uploadErr?.message || 'Ensure league-logos bucket exists in Supabase.'}`
+          );
+          setCreatingLeague(false);
+          return;
         }
-      ])
-      .select()
-      .single();
-
-    if (compErr) {
-      setFormError(compErr.message);
-      return;
-    }
-
-    const { error: memberErr } = await supabase.from('league_members').insert([
-      {
-        league_id: comp.id,
-        user_id: session.user.id,
-        lives: formLives,
-        draw_shields_remaining: shieldsCount,
-        status: 'active'
       }
-    ]);
 
-    if (memberErr) {
-      setFormError(memberErr.message);
-      return;
+      const generatedCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const activeSeasonLabel = getActiveSeasonInfo(formSport).label;
+      const isWildcardEpl = formGameMode === 'wildcard' && formSport === 'EPL';
+      const shieldsCount = isWildcardEpl ? Number(formDrawShields) : 0;
+
+      const { data: existingFixtures } = await supabase
+        .from('fixtures')
+        .select('sport, round_number, kickoff_utc')
+        .eq('sport', formSport);
+
+      const detectedStartRound = detectCurrentLeagueRound(formSport, existingFixtures || []);
+
+      const { data: comp, error: compErr } = await supabase
+        .from('leagues')
+        .insert([
+          {
+            name: formCompName.trim(),
+            sport: formSport,
+            season: activeSeasonLabel,
+            start_round: detectedStartRound,
+            invite_code: generatedCode,
+            starting_lives: formLives,
+            game_mode: isWildcardEpl ? 'wildcard' : 'standard',
+            draw_shields_allowed: shieldsCount,
+            logo_url: uploadedLogoUrl,
+            created_by: session.user.id
+          }
+        ])
+        .select()
+        .single();
+
+      if (compErr) {
+        setFormError(compErr.message);
+        return;
+      }
+
+      const { error: memberErr } = await supabase.from('league_members').insert([
+        {
+          league_id: comp.id,
+          user_id: session.user.id,
+          lives: formLives,
+          draw_shields_remaining: shieldsCount,
+          status: 'active'
+        }
+      ]);
+
+      if (memberErr) {
+        setFormError(memberErr.message);
+        return;
+      }
+
+      safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
+      await fetchUserProfileAndLeagues(session.user, false);
+
+      setActiveTab('picks');
+      setActiveEntry({
+        league: comp.sport || formSport,
+        season: comp.season || activeSeasonLabel,
+        startRound: Number(comp.start_round || detectedStartRound),
+        totalLives: comp.starting_lives,
+        remainingLives: comp.starting_lives,
+        memberStatus: 'active',
+        gameMode: comp.game_mode || 'standard',
+        drawShieldsAllowed: Number(comp.draw_shields_allowed || 0),
+        compName: comp.name,
+        logoUrl: comp.logo_url || uploadedLogoUrl || null,
+        inviteCode: comp.invite_code,
+        compId: comp.id,
+        createdBy: comp.created_by || session.user.id,
+        playerName: profile?.username || 'Player'
+      });
+
+      setActiveModal(null);
+      setFormCompName('');
+      setFormLogoFile(null);
+      setFormLogoPreview('');
+      setStatusMessage(
+        `Created "${comp.name}"! Invite Link: ${buildInviteUrl(comp.invite_code)}`
+      );
+    } finally {
+      setCreatingLeague(false);
     }
-
-    safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
-    await fetchUserProfileAndLeagues(session.user, false);
-
-    setActiveTab('picks');
-    setActiveEntry({
-      league: comp.sport || formSport,
-      season: comp.season || activeSeasonLabel,
-      startRound: Number(comp.start_round || detectedStartRound),
-      totalLives: comp.starting_lives,
-      remainingLives: comp.starting_lives,
-      gameMode: comp.game_mode || 'standard',
-      drawShieldsAllowed: Number(comp.draw_shields_allowed || 0),
-      compName: comp.name,
-      inviteCode: comp.invite_code,
-      compId: comp.id,
-      createdBy: comp.created_by || session.user.id,
-      playerName: profile?.username || 'Player'
-    });
-
-    setActiveModal(null);
-    setFormCompName('');
-    setStatusMessage(
-      `Created "${comp.name}"! Invite Link: ${buildInviteUrl(comp.invite_code)}`
-    );
   };
 
   const handleJoinCompetition = async (e) => {
@@ -2073,7 +2228,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH 4 SPONSOR LOGOS (ble & lcb on left, jac & tka on right)
+  // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH SINGLE "PROUDLY SPONSORED BY" PER SIDE
   // =========================================================================
   if (!session || authMode === 'reset') {
     const pendingInviteCode = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
@@ -2081,12 +2236,12 @@ export default function App() {
     return (
       <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
         <div className="w-full max-w-5xl flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
-          {/* LEFT SPONSOR COLUMN: ble.png & lcb.png */}
-          <div className="w-full max-w-xs lg:w-56 flex flex-col gap-4 shrink-0">
-            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-                Proudly Sponsored By
-              </span>
+          {/* LEFT SPONSOR COLUMN: Single "Proudly Sponsored By" + ble.png & lcb.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-3">
+              Proudly Sponsored By
+            </span>
+            <div className="w-full flex flex-col gap-3">
               <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
                 <img
                   src={bleLogo}
@@ -2095,12 +2250,6 @@ export default function App() {
                   className="max-h-full max-w-full w-auto h-auto object-contain"
                 />
               </div>
-            </div>
-
-            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-                Proudly Sponsored By
-              </span>
               <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
                 <img
                   src={lcbLogo}
@@ -2306,12 +2455,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* RIGHT SPONSOR COLUMN: jac.png & tka.png */}
-          <div className="w-full max-w-xs lg:w-56 flex flex-col gap-4 shrink-0">
-            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-                Proudly Sponsored By
-              </span>
+          {/* RIGHT SPONSOR COLUMN: Single "Proudly Sponsored By" + jac.png & tka.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-3">
+              Proudly Sponsored By
+            </span>
+            <div className="w-full flex flex-col gap-3">
               <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
                 <img
                   src={jacLogo}
@@ -2320,12 +2469,6 @@ export default function App() {
                   className="max-h-full max-w-full w-auto h-auto object-contain"
                 />
               </div>
-            </div>
-
-            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-                Proudly Sponsored By
-              </span>
               <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
                 <img
                   src={tkaLogo}
@@ -2448,6 +2591,8 @@ export default function App() {
               <button
                 onClick={() => {
                   setFormError('');
+                  setFormLogoFile(null);
+                  setFormLogoPreview('');
                   closeMobileSidebar();
                   setActiveModal('create');
                 }}
@@ -2515,12 +2660,21 @@ export default function App() {
                         : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-600'
                     }`}
                   >
-                    <div className="truncate text-left min-w-0 pr-2">
-                      <div className="truncate">{m.leagues?.name}</div>
-                      <div className="text-[10px] text-slate-500 truncate flex items-center gap-1">
-                        <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-3 h-3 inline shrink-0" />
-                        <span>{m.leagues?.sport || 'NRL'}</span>
-                        <span>• {m.leagues?.invite_code}</span>
+                    <div className="flex items-center gap-2 min-w-0 pr-2">
+                      {m.leagues?.logo_url ? (
+                        <img
+                          src={m.leagues.logo_url}
+                          alt=""
+                          className="w-6 h-6 rounded-md object-cover border border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-4 h-4 shrink-0" />
+                      )}
+                      <div className="truncate text-left min-w-0">
+                        <div className="truncate">{m.leagues?.name}</div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {m.leagues?.sport || 'NRL'} • {m.leagues?.invite_code}
+                        </div>
                       </div>
                     </div>
                     <LivesDisplay
@@ -2597,7 +2751,7 @@ export default function App() {
           sidebarPinned ? 'md:ml-72' : 'md:ml-14'
         }`}
       >
-        {/* Top Header Bar with Exciting Gold "LAST MAN STANDING" Brand */}
+        {/* Clean Top Header Bar (How to Play, Leagues & Log Out live in the left sidebar) */}
         <header className="w-full flex items-center justify-between gap-2 px-3 sm:px-5 py-3 bg-slate-900/95 border-b border-amber-500/20 backdrop-blur-sm sticky top-0 z-30 shadow-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -2623,45 +2777,13 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="text-[11px] text-slate-400 hidden lg:inline">
               Timezone: <strong className="text-slate-200">{userTimeZone}</strong>
             </span>
             <span className="text-xs text-slate-400 hidden sm:inline">
               Player: <strong className="text-white">{profile?.username || session.user.email}</strong>
             </span>
-
-            <button
-              type="button"
-              onClick={() => setActiveModal('howto')}
-              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[11px] sm:text-xs font-bold text-amber-300 transition"
-              title="How to Play"
-            >
-              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">How to Play</span>
-            </button>
-
-            {activeEntry && (
-              <button
-                onClick={() => {
-                  safeRemoveStorage(LAST_LEAGUE_STORAGE_KEY);
-                  setActiveEntry(null);
-                  setSetupStep('league');
-                  setPicks([]);
-                }}
-                className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] sm:text-xs font-bold text-slate-200 transition"
-              >
-                Leagues ({myLeagues.length})
-              </button>
-            )}
-            <button
-              onClick={handleSignOut}
-              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/60 text-[11px] sm:text-xs font-bold text-rose-300 transition"
-              title="Log Out"
-            >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Log Out</span>
-            </button>
           </div>
         </header>
 
@@ -2687,6 +2809,8 @@ export default function App() {
                 <button
                   onClick={() => {
                     setFormError('');
+                    setFormLogoFile(null);
+                    setFormLogoPreview('');
                     setActiveModal('create');
                   }}
                   className="flex items-center justify-center gap-2 p-3 bg-blue-950/60 border border-blue-800/80 hover:bg-blue-900/60 rounded-xl text-xs font-bold text-blue-200 transition"
@@ -2725,29 +2849,42 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => openSavedLeague(m)}
-                            className="min-w-0 flex-1 text-left"
+                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
                           >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-bold text-sm text-white truncate">
-                                {m.leagues?.name}
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-blue-300 shrink-0">
-                                <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-3 h-3" />
-                                {m.leagues?.sport || 'NRL'} {m.leagues?.season || ''}
-                              </span>
-                              {m.leagues?.game_mode === 'wildcard' && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300">
-                                  Wildcard
+                            {m.leagues?.logo_url ? (
+                              <img
+                                src={m.leagues.logo_url}
+                                alt={m.leagues?.name || 'League Logo'}
+                                className="w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                                <SportBallIcon sport={m.leagues?.sport || 'NRL'} className="w-5 h-5" />
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-sm text-white truncate">
+                                  {m.leagues?.name}
                                 </span>
-                              )}
-                              {m.leagues?.created_by === session?.user?.id && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-950 border border-purple-700/60 text-purple-300">
-                                  Admin
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-blue-300 shrink-0">
+                                  {m.leagues?.sport || 'NRL'} {m.leagues?.season || ''}
                                 </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                              Code: {code}
+                                {m.leagues?.game_mode === 'wildcard' && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300">
+                                    Wildcard
+                                  </span>
+                                )}
+                                {m.leagues?.created_by === session?.user?.id && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-950 border border-purple-700/60 text-purple-300">
+                                    Admin
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                                Code: {code}
+                              </div>
                             </div>
                           </button>
 
@@ -2861,8 +2998,10 @@ export default function App() {
                             startRound: detectCurrentLeagueRound(selectedLeague, dbFixtures),
                             totalLives: count,
                             remainingLives: count,
+                            memberStatus: 'active',
                             gameMode: 'standard',
                             drawShieldsAllowed: 0,
+                            logoUrl: null,
                             createdBy: null
                           })
                         }
@@ -2886,89 +3025,102 @@ export default function App() {
         ) : (
           /* View 2: Tabbed League Workspace ("Pick Teams" | "Standings" | "Message Board") */
           <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
-            {/* League Header + Copy Invite Link + Admin Button + Responsive 3-Tab Switcher */}
+            {/* League Header + Custom League Logo + Copy Invite Link + Admin Button + 3-Tab Switcher */}
             <div className="flex flex-col md:flex-row md:items-center justify-between bg-slate-900 border border-slate-800 p-3 sm:px-4 sm:py-3 rounded-xl gap-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  <SportBallIcon sport={activeEntry.league} className="w-4 h-4 shrink-0" />
-                  <span className="truncate max-w-[200px] sm:max-w-none text-slate-200">
-                    {activeEntry.compName || `${activeEntry.league} Solo`}
-                  </span>
-                  <span>
-                    - {activeEntry.league} {activeEntry.season}
-                  </span>
-                  {isEplWildcardLeague && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300 text-[10px]">
-                      <Shield className="w-2.5 h-2.5" /> Wildcard ({myDrawShieldsRemaining} Shields Left)
-                    </span>
-                  )}
-                  {activeEntry.inviteCode && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCopyInviteLink(activeEntry.inviteCode, activeEntry.compName)
-                      }
-                      className="inline-flex items-center gap-1.5 font-mono text-amber-300 hover:text-amber-200 bg-slate-950 hover:bg-slate-800 px-2 py-0.5 rounded border border-amber-500/40 transition cursor-pointer"
-                      title="Click to copy shareable invite link"
-                    >
-                      <span>Code: {activeEntry.inviteCode}</span>
-                      {copiedCode === activeEntry.inviteCode ? (
-                        <span className="inline-flex items-center gap-0.5 text-emerald-400 font-sans font-black text-[10px] uppercase">
-                          <Check className="w-3 h-3" /> Copied!
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-0.5 text-amber-400 font-sans font-bold text-[10px] uppercase">
-                          <Share2 className="w-3 h-3" /> Copy Link
-                        </span>
-                      )}
-                    </button>
-                  )}
-                  {isLeagueCreator && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmCloseComp(false);
-                        setActiveModal('manage');
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-600/70 text-purple-200 text-[10px] font-black transition"
-                      title="Edit members, remove members, or close down comp"
-                    >
-                      <Settings className="w-3 h-3 text-purple-300" />
-                      <span>Manage Comp</span>
-                    </button>
-                  )}
-                </div>
+              <div className="flex items-center gap-3 min-w-0">
+                {activeEntry.logoUrl ? (
+                  <img
+                    src={activeEntry.logoUrl}
+                    alt={activeEntry.compName || 'League Logo'}
+                    className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl object-cover border border-slate-700 shrink-0 shadow"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0">
+                    <SportBallIcon sport={activeEntry.league} className="w-5 h-5" />
+                  </div>
+                )}
 
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs text-slate-400 mt-1.5">
-                  <Clock className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                  <span>
-                    Kickoff:{' '}
-                    <strong className="text-slate-200">
-                      {areRoundFixturesReleased
-                        ? formatLocalKickoff(currentRoundKickoff)
-                        : 'Not released yet'}
-                    </strong>
-                  </span>
-                  {!areRoundFixturesReleased ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold">
-                      Awaiting Draw
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    <span className="truncate max-w-[200px] sm:max-w-none text-slate-200">
+                      {activeEntry.compName || `${activeEntry.league} Solo`}
                     </span>
-                  ) : isCurrentRoundLocked ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-950/70 border border-rose-700/60 text-rose-300 text-[10px] font-bold">
-                      <Lock className="w-2.5 h-2.5" /> Locked
+                    <span>
+                      - {activeEntry.league} {activeEntry.season}
                     </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-[10px] font-bold">
-                      Open
+                    {isEplWildcardLeague && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300 text-[10px]">
+                        <Shield className="w-2.5 h-2.5" /> Wildcard ({myDrawShieldsRemaining} Shields Left)
+                      </span>
+                    )}
+                    {activeEntry.inviteCode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyInviteLink(activeEntry.inviteCode, activeEntry.compName)
+                        }
+                        className="inline-flex items-center gap-1.5 font-mono text-amber-300 hover:text-amber-200 bg-slate-950 hover:bg-slate-800 px-2 py-0.5 rounded border border-amber-500/40 transition cursor-pointer"
+                        title="Click to copy shareable invite link"
+                      >
+                        <span>Code: {activeEntry.inviteCode}</span>
+                        {copiedCode === activeEntry.inviteCode ? (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-400 font-sans font-black text-[10px] uppercase">
+                            <Check className="w-3 h-3" /> Copied!
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-amber-400 font-sans font-bold text-[10px] uppercase">
+                            <Share2 className="w-3 h-3" /> Copy Link
+                          </span>
+                        )}
+                      </button>
+                    )}
+                    {isLeagueCreator && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmCloseComp(false);
+                          setActiveModal('manage');
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-600/70 text-purple-200 text-[10px] font-black transition"
+                        title="Edit members, remove members, or close down comp"
+                      >
+                        <Settings className="w-3 h-3 text-purple-300" />
+                        <span>Manage Comp</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs text-slate-400 mt-1.5">
+                    <Clock className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    <span>
+                      Kickoff:{' '}
+                      <strong className="text-slate-200">
+                        {areRoundFixturesReleased
+                          ? formatLocalKickoff(currentRoundKickoff)
+                          : 'Not released yet'}
+                      </strong>
                     </span>
-                  )}
-                  <span className="inline-flex md:hidden items-center px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                    <LivesDisplay
-                      remainingLives={activeEntry.remainingLives}
-                      totalLives={activeEntry.totalLives}
-                      size="xs"
-                    />
-                  </span>
+                    {!areRoundFixturesReleased ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold">
+                        Awaiting Draw
+                      </span>
+                    ) : isCurrentRoundLocked ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-950/70 border border-rose-700/60 text-rose-300 text-[10px] font-bold">
+                        <Lock className="w-2.5 h-2.5" /> Locked
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-[10px] font-bold">
+                        Open
+                      </span>
+                    )}
+                    <span className="inline-flex md:hidden items-center px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                      <LivesDisplay
+                        remainingLives={activeEntry.remainingLives}
+                        totalLives={activeEntry.totalLives}
+                        size="xs"
+                      />
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -3038,7 +3190,7 @@ export default function App() {
 
             {/* ===============================================================
                 TAB 1: HEAD-TO-HEAD MATCHUPS (One-Click Gold Confirmed) + SPONSOR BANNERS
-                (EPL shows lcb.png on the left-hand side + smi.png on the right-hand side)
+                (No Sync button; EPL shows lcb.png on the left + smi.png on the right)
             =============================================================== */}
             {activeTab === 'picks' && (
               <div
@@ -3068,6 +3220,21 @@ export default function App() {
                 )}
 
                 <div className={`space-y-3.5 min-w-0 ${isEplLeague ? 'order-1 xl:order-2' : ''}`}>
+                  {/* Eliminated Player Lockout Banner */}
+                  {isCurrentPlayerEliminated && (
+                    <div className="px-4 py-3 bg-rose-950/75 border border-rose-500/70 rounded-xl flex items-center gap-3 text-rose-100 shadow-lg">
+                      <EliminatedFaceIcon className="w-7 h-7 shrink-0" />
+                      <div className="text-xs sm:text-sm">
+                        <div className="font-black uppercase tracking-wider text-rose-300">
+                          You Have Been Eliminated
+                        </div>
+                        <div className="text-rose-200/90 text-xs mt-0.5">
+                          You have lost all lives in this competition and can no longer tip teams.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-900/80 border border-slate-800 p-3 sm:px-4 sm:py-2.5 rounded-xl gap-2.5">
                     <div className="flex items-center justify-between sm:justify-start gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -3090,46 +3257,34 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={syncingFixtures}
-                          onClick={() => syncLiveFixtures(activeEntry.league, teams, false)}
-                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs font-bold text-slate-200 transition"
-                          title="Refresh official fixture dates, kickoff times & scores"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 text-blue-400 ${
-                              syncingFixtures ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span>{syncingFixtures ? 'Syncing...' : 'Sync'}</span>
-                        </button>
-
                         {/* EPL Wildcard Draw Shield Toggle */}
-                        {isEplWildcardLeague && activeRoundPick && !isCurrentRoundLocked && (
-                          <button
-                            type="button"
-                            disabled={pickBusy || !canToggleDrawShield}
-                            onClick={handleToggleDrawShield}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition ${
-                              isShieldActiveThisRound
-                                ? 'bg-sky-600 border-sky-400 text-white shadow'
-                                : canToggleDrawShield
-                                ? 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-700/70 text-sky-200'
-                                : 'bg-slate-900 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
-                            }`}
-                            title="Protect your life if your EPL team draws"
-                          >
-                            <Shield className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {isShieldActiveThisRound
-                                ? 'Draw Shield ON'
-                                : `Draw Shield (${myDrawShieldsRemaining})`}
-                            </span>
-                          </button>
-                        )}
+                        {isEplWildcardLeague &&
+                          activeRoundPick &&
+                          !isCurrentRoundLocked &&
+                          !isCurrentPlayerEliminated && (
+                            <button
+                              type="button"
+                              disabled={pickBusy || !canToggleDrawShield}
+                              onClick={handleToggleDrawShield}
+                              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition ${
+                                isShieldActiveThisRound
+                                  ? 'bg-sky-600 border-sky-400 text-white shadow'
+                                  : canToggleDrawShield
+                                  ? 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-700/70 text-sky-200'
+                                  : 'bg-slate-900 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
+                              }`}
+                              title="Protect your life if your EPL team draws"
+                            >
+                              <Shield className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {isShieldActiveThisRound
+                                  ? 'Draw Shield ON'
+                                  : `Draw Shield (${myDrawShieldsRemaining})`}
+                              </span>
+                            </button>
+                          )}
 
-                        {activeRoundPick && !isCurrentRoundLocked && (
+                        {activeRoundPick && !isCurrentRoundLocked && !isCurrentPlayerEliminated && (
                           <button
                             type="button"
                             disabled={pickBusy}
@@ -3213,8 +3368,7 @@ export default function App() {
                         <strong className="text-slate-200">
                           {getRoundBracketLabel(currentRound)}
                         </strong>{' '}
-                        haven&apos;t been published yet. Click{' '}
-                        <strong className="text-blue-300">Sync</strong> to pull the latest schedule.
+                        haven&apos;t been published yet. Fixtures update automatically once released.
                       </p>
                     </div>
                   ) : (
@@ -3262,6 +3416,17 @@ export default function App() {
                         const cardLost = homePickLost || awayPickLost;
                         const cardSelected = homeSelectedHere || awaySelectedHere;
 
+                        const homeDisabled =
+                          pickBusy ||
+                          homeUsedElsewhere ||
+                          roundLocked ||
+                          isCurrentPlayerEliminated;
+                        const awayDisabled =
+                          pickBusy ||
+                          awayUsedElsewhere ||
+                          roundLocked ||
+                          isCurrentPlayerEliminated;
+
                         return (
                           <div
                             key={match.id}
@@ -3279,12 +3444,7 @@ export default function App() {
                               {/* HOME TEAM BUTTON (LEFT) */}
                               <button
                                 type="button"
-                                disabled={
-                                  pickBusy ||
-                                  homeUsedElsewhere ||
-                                  roundLocked ||
-                                  activeEntry.remainingLives <= 0
-                                }
+                                disabled={homeDisabled}
                                 onClick={() =>
                                   handleSelectTeam(home, `vs ${away.short_code} (Home)`)
                                 }
@@ -3297,7 +3457,7 @@ export default function App() {
                                     ? 'bg-amber-950/85 text-white'
                                     : homeUsedElsewhere
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
-                                    : roundLocked
+                                    : roundLocked || isCurrentPlayerEliminated
                                     ? 'opacity-65 cursor-not-allowed'
                                     : 'hover:bg-slate-800/80 active:bg-slate-800'
                                 }`}
@@ -3372,12 +3532,7 @@ export default function App() {
                               {/* AWAY TEAM BUTTON (RIGHT) */}
                               <button
                                 type="button"
-                                disabled={
-                                  pickBusy ||
-                                  awayUsedElsewhere ||
-                                  roundLocked ||
-                                  activeEntry.remainingLives <= 0
-                                }
+                                disabled={awayDisabled}
                                 onClick={() =>
                                   handleSelectTeam(away, `@ ${home.short_code} (Away)`)
                                 }
@@ -3390,7 +3545,7 @@ export default function App() {
                                     ? 'bg-amber-950/85 text-white'
                                     : awayUsedElsewhere
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
-                                    : roundLocked
+                                    : roundLocked || isCurrentPlayerEliminated
                                     ? 'opacity-65 cursor-not-allowed'
                                     : 'hover:bg-slate-800/80 active:bg-slate-800'
                                 }`}
@@ -3506,7 +3661,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* RIGHT-HAND SPONSOR BANNER: smi.png (Clickable link to Blendsmiths, natural aspect ratio without distortion) */}
+                {/* RIGHT-HAND SPONSOR BANNER: smi.png (Clickable link to Blendsmiths) */}
                 <aside
                   className={`w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20 ${
                     isEplLeague ? 'order-3' : ''
@@ -3540,13 +3695,13 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS & LEAGUE TIPS
+                TAB 2: STANDINGS (~25% narrower max-w-4xl + no padlocks on round headers)
             =============================================================== */}
             {activeTab === 'standings' && (
-              <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl w-full min-w-0">
-                <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl max-w-4xl w-full min-w-0 mx-auto">
+                <div className="p-3 sm:p-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="p-2 bg-blue-500/10 rounded-xl text-blue-400 border border-blue-500/20 shrink-0">
+                    <div className="p-1.5 bg-blue-500/10 rounded-xl text-blue-400 border border-blue-500/20 shrink-0">
                       <Users className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
@@ -3566,14 +3721,13 @@ export default function App() {
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                          <th className="py-2.5 px-3 sm:px-4 sticky left-0 bg-slate-950 z-10 min-w-[115px] sm:min-w-[165px]">
+                          <th className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-950 z-10 min-w-[105px] sm:min-w-[140px]">
                             Player
                           </th>
-                          <th className="py-2.5 px-2.5 text-center min-w-[78px] sm:min-w-[95px]">
+                          <th className="py-2 px-2 text-center min-w-[66px] sm:min-w-[78px]">
                             Lives
                           </th>
                           {horizontalRounds.map((rNum) => {
-                            const started = isRoundStarted(rNum);
                             const actual = getActualLeagueRound(rNum);
                             return (
                               <th
@@ -3584,27 +3738,14 @@ export default function App() {
                                   setStatusMessage('');
                                 }}
                                 title={`Jump to Round ${rNum} (${getRoundBracketLabel(rNum)})`}
-                                className={`py-2.5 px-2.5 text-center min-w-[96px] sm:min-w-[110px] cursor-pointer transition hover:text-white ${
+                                className={`py-2 px-2 text-center min-w-[78px] sm:min-w-[90px] cursor-pointer transition hover:text-white ${
                                   rNum === Number(currentRound)
                                     ? 'text-blue-400 bg-blue-950/30 border-b-2 border-blue-500'
                                     : ''
                                 }`}
                               >
                                 <div className="flex flex-col items-center justify-center">
-                                  <div className="flex items-center gap-1">
-                                    <span>R{rNum}</span>
-                                    {started ? (
-                                      <span
-                                        className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                                        title="Round Started — Tips Revealed"
-                                      />
-                                    ) : (
-                                      <Lock
-                                        className="w-2.5 h-2.5 text-slate-500"
-                                        title="Hidden until kickoff"
-                                      />
-                                    )}
-                                  </div>
+                                  <span>R{rNum}</span>
                                   <span className="text-[9px] font-normal text-slate-500">
                                     ({activeEntry.league === 'EPL' ? `MW ${actual}` : `Rd ${actual}`})
                                   </span>
@@ -3618,7 +3759,7 @@ export default function App() {
                         {leagueMembers.map((member, idx) => {
                           const isMe = member.user_id === session.user.id;
                           const isEliminated =
-                            member.lives <= 0 || member.status === 'eliminated';
+                            Number(member.lives) <= 0 || member.status === 'eliminated';
                           const displayName = member.profiles?.username || 'Player';
 
                           return (
@@ -3626,13 +3767,13 @@ export default function App() {
                               key={member.id}
                               className={
                                 isEliminated
-                                  ? 'opacity-65 bg-rose-950/10'
+                                  ? 'opacity-75 bg-rose-950/15'
                                   : isMe
                                   ? 'bg-blue-950/15'
                                   : 'hover:bg-slate-800/30'
                               }
                             >
-                              <td className="py-2.5 px-3 sm:px-4 sticky left-0 bg-slate-900 z-10 whitespace-nowrap font-bold max-w-[130px] sm:max-w-[180px]">
+                              <td className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-900 z-10 whitespace-nowrap font-bold max-w-[115px] sm:max-w-[155px]">
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-[11px] font-mono text-slate-500">
                                     {idx + 1}.
@@ -3648,15 +3789,15 @@ export default function App() {
                                 </div>
                               </td>
 
-                              <td className="py-2.5 px-2.5 text-center whitespace-nowrap">
-                                <div className="inline-flex flex-col items-center gap-1">
+                              <td className="py-2 px-2 text-center whitespace-nowrap">
+                                <div className="inline-flex flex-col items-center gap-0.5">
                                   <LivesDisplay
-                                    remainingLives={member.lives}
+                                    remainingLives={isEliminated ? 0 : member.lives}
                                     totalLives={activeEntry.totalLives}
                                     size="xs"
                                   />
                                   {isEliminated && (
-                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-400">
+                                    <span className="text-[9px] font-black uppercase px-1.5 rounded bg-rose-500/20 text-rose-400">
                                       OUT
                                     </span>
                                   )}
@@ -3675,7 +3816,7 @@ export default function App() {
                                 return (
                                   <td
                                     key={rNum}
-                                    className={`py-2 px-2.5 text-center whitespace-nowrap ${
+                                    className={`py-1.5 px-2 text-center whitespace-nowrap ${
                                       rNum === Number(currentRound) ? 'bg-blue-950/10' : ''
                                     }`}
                                   >
@@ -3688,9 +3829,9 @@ export default function App() {
                                         )}) kickoff (${formatLocalKickoff(
                                           getRoundFirstKickoff(rNum)
                                         )})`}
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-700/60"
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-700/60"
                                       >
-                                        <Lock className="w-3 h-3 text-amber-400" />
+                                        <Lock className="w-2.5 h-2.5 text-amber-400" />
                                         Tipped
                                       </span>
                                     ) : (
@@ -3704,7 +3845,7 @@ export default function App() {
                                             ? 'Auto-assigned random available club at kickoff'
                                             : undefined
                                         }
-                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-bold shadow-xs ${
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold shadow-xs ${
                                           pick.status === 'win'
                                             ? 'bg-emerald-600/35 border-emerald-400 text-emerald-100'
                                             : pick.status === 'loss'
@@ -3718,7 +3859,7 @@ export default function App() {
                                           <img
                                             src={pick.teams.logo_url}
                                             alt=""
-                                            className="w-3.5 h-3.5 object-contain"
+                                            className="w-3 h-3 object-contain"
                                             onError={handleLogoError}
                                           />
                                         )}
@@ -3887,9 +4028,46 @@ export default function App() {
                   Manage {activeEntry.compName}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Edit player lives & status, remove players, or close down this competition
+                  Update league logo, edit player lives, remove players, or close down comp
                 </p>
               </div>
+            </div>
+
+            {/* Custom League Logo Uploader / Updater */}
+            <div className="mb-4 p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {activeEntry.logoUrl ? (
+                  <img
+                    src={activeEntry.logoUrl}
+                    alt="League Logo"
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 shrink-0">
+                    <ImageIcon className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    League Logo
+                  </div>
+                  <div className="text-xs text-slate-300 truncate">
+                    {activeEntry.logoUrl ? 'Custom image active' : 'No custom image uploaded yet'}
+                  </div>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/50 text-xs font-bold text-purple-200 cursor-pointer shrink-0 transition">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingLeagueLogo ? 'Uploading...' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingLeagueLogo}
+                  onChange={handleUpdateExistingLeagueLogo}
+                  className="hidden"
+                />
+              </label>
             </div>
 
             {/* Shareable Invite Link Box */}
@@ -3934,7 +4112,7 @@ export default function App() {
               {leagueMembers.map((member) => {
                 const isCreatorRow = member.user_id === session.user.id;
                 const memberName = member.profiles?.username || 'Player';
-                const isElim = member.lives <= 0 || member.status === 'eliminated';
+                const isElim = Number(member.lives) <= 0 || member.status === 'eliminated';
 
                 return (
                   <div
@@ -3963,7 +4141,7 @@ export default function App() {
                       </div>
                       <div className="mt-1 flex items-center gap-2">
                         <LivesDisplay
-                          remainingLives={member.lives}
+                          remainingLives={isElim ? 0 : member.lives}
                           totalLives={activeEntry.totalLives}
                           size="xs"
                         />
@@ -4124,7 +4302,7 @@ export default function App() {
                     <strong className="text-white">Never Repeat a Team (Until Pool Resets):</strong> Once you use a club, that club is burned until you have used every team in the league—at which point the pool resets for a fresh cycle.
                   </li>
                   <li>
-                    <strong className="text-white">Lives & Red Crosses:</strong> Everyone starts with 1, 2, or 3 red hearts. Correct picks highlight <span className="text-emerald-300 font-bold">green</span>; if your tipped team loses or draws, your pick highlights <span className="text-rose-300 font-bold">red</span> and 1 heart turns into a red cross (<span className="text-rose-400 font-bold">✕</span>).
+                    <strong className="text-white">Lives & Elimination:</strong> Everyone starts with 1, 2, or 3 red hearts. Correct picks highlight <span className="text-emerald-300 font-bold">green</span>; if your tipped team loses or draws, your pick highlights <span className="text-rose-300 font-bold">red</span> and 1 heart turns into a red cross (<span className="text-rose-400 font-bold">✕</span>). Once all lives are lost, you are eliminated and cannot tip further teams.
                   </li>
                 </ul>
               </div>
@@ -4171,7 +4349,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: CREATE COMPETITION */}
+      {/* MODAL: CREATE COMPETITION (With Custom League Logo Photo Upload) */}
       {activeModal === 'create' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative">
@@ -4213,6 +4391,56 @@ export default function App() {
                   onChange={(e) => setFormCompName(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
                 />
+              </div>
+
+              {/* Optional League Photo / Logo Upload */}
+              <div>
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                  League Photo / Logo (Optional)
+                </label>
+                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                  {formLogoPreview ? (
+                    <img
+                      src={formLogoPreview}
+                      alt="Preview"
+                      className="w-11 h-11 rounded-lg object-cover border border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 shrink-0">
+                      <ImageIcon className="w-5 h-5" />
+                    </div>
+                  )}
+
+                  <div className="flex-1 min-w-0">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5 text-blue-400" />
+                      <span>{formLogoFile ? 'Change Image' : 'Choose Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFormLogoChange}
+                        className="hidden"
+                      />
+                    </label>
+                    <p className="text-[10px] text-slate-500 mt-1 truncate">
+                      {formLogoFile ? formLogoFile.name : 'PNG, JPG, or WEBP up to 4 MB'}
+                    </p>
+                  </div>
+
+                  {formLogoFile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormLogoFile(null);
+                        setFormLogoPreview('');
+                      }}
+                      className="text-slate-500 hover:text-rose-400 p-1"
+                      title="Remove image"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -4339,9 +4567,12 @@ export default function App() {
 
               <button
                 type="submit"
-                className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm rounded-xl transition shadow-lg mt-2"
+                disabled={creatingLeague}
+                className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl transition shadow-lg mt-2"
               >
-                Create & Join {getActiveSeasonInfo(formSport).label} League
+                {creatingLeague
+                  ? 'Creating League...'
+                  : `Create & Join ${getActiveSeasonInfo(formSport).label} League`}
               </button>
             </form>
           </div>
