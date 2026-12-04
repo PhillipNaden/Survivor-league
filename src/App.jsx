@@ -39,6 +39,8 @@ import {
 const bleLogo = '/sponsors/ble.png';
 const jacLogo = '/sponsors/jac.png';
 const smiLogo = '/sponsors/smi.png';
+const lcbLogo = '/sponsors/lcb.png';
+const tkaLogo = '/sponsors/tka.png';
 
 const BLENDSMITHS_URL =
   'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z';
@@ -2071,7 +2073,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH SIDE SPONSOR LOGOS (ble & jac)
+  // VIEW 0: PLAYER LOGIN / SIGN UP GATE WITH 4 SPONSOR LOGOS (ble & lcb on left, jac & tka on right)
   // =========================================================================
   if (!session || authMode === 'reset') {
     const pendingInviteCode = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
@@ -2079,18 +2081,34 @@ export default function App() {
     return (
       <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
         <div className="w-full max-w-5xl flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
-          {/* LEFT SPONSOR CARD: ble.png */}
-          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-              Proudly Sponsored By
-            </span>
-            <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
-              <img
-                src={bleLogo}
-                alt="Sponsor"
-                onError={handleSponsorImgError}
-                className="max-h-full max-w-full w-auto h-auto object-contain"
-              />
+          {/* LEFT SPONSOR COLUMN: ble.png & lcb.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col gap-4 shrink-0">
+            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+                Proudly Sponsored By
+              </span>
+              <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <img
+                  src={bleLogo}
+                  alt="Sponsor"
+                  onError={handleSponsorImgError}
+                  className="max-h-full max-w-full w-auto h-auto object-contain"
+                />
+              </div>
+            </div>
+
+            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+                Proudly Sponsored By
+              </span>
+              <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <img
+                  src={lcbLogo}
+                  alt="Sponsor"
+                  onError={handleSponsorImgError}
+                  className="max-h-full max-w-full w-auto h-auto object-contain"
+                />
+              </div>
             </div>
           </div>
 
@@ -2288,18 +2306,34 @@ export default function App() {
             </div>
           </div>
 
-          {/* RIGHT SPONSOR CARD: jac.png */}
-          <div className="w-full max-w-xs lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl shrink-0">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
-              Proudly Sponsored By
-            </span>
-            <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
-              <img
-                src={jacLogo}
-                alt="Sponsor"
-                onError={handleSponsorImgError}
-                className="max-h-full max-w-full w-auto h-auto object-contain"
-              />
+          {/* RIGHT SPONSOR COLUMN: jac.png & tka.png */}
+          <div className="w-full max-w-xs lg:w-56 flex flex-col gap-4 shrink-0">
+            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+                Proudly Sponsored By
+              </span>
+              <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <img
+                  src={jacLogo}
+                  alt="Sponsor"
+                  onError={handleSponsorImgError}
+                  className="max-h-full max-w-full w-auto h-auto object-contain"
+                />
+              </div>
+            </div>
+
+            <div className="w-full flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 shadow-xl">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5">
+                Proudly Sponsored By
+              </span>
+              <div className="w-full h-24 sm:h-28 flex items-center justify-center bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <img
+                  src={tkaLogo}
+                  alt="Sponsor"
+                  onError={handleSponsorImgError}
+                  className="max-h-full max-w-full w-auto h-auto object-contain"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -2313,6 +2347,7 @@ export default function App() {
   const maxRoundDisplay = Math.max(currentRound + 3, 12);
   const horizontalRounds = Array.from({ length: maxRoundDisplay }, (_, i) => i + 1);
   const currentRoundKickoff = activeEntry ? getRoundFirstKickoff(currentRound) : null;
+  const isEplLeague = activeEntry?.league === 'EPL';
 
   return (
     <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex relative font-sans">
@@ -3002,11 +3037,37 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS (One-Click Gold Confirmed) + BLENDSMITHS SIDE BANNER
+                TAB 1: HEAD-TO-HEAD MATCHUPS (One-Click Gold Confirmed) + SPONSOR BANNERS
+                (EPL shows lcb.png on the left-hand side + smi.png on the right-hand side)
             =============================================================== */}
             {activeTab === 'picks' && (
-              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px] gap-4 items-start">
-                <div className="space-y-3.5 min-w-0">
+              <div
+                className={`grid grid-cols-1 gap-4 items-start ${
+                  isEplLeague
+                    ? 'xl:grid-cols-[200px_minmax(0,1fr)_220px]'
+                    : 'xl:grid-cols-[minmax(0,1fr)_220px]'
+                }`}
+              >
+                {/* LEFT-HAND EPL SPONSOR BANNER: lcb.png */}
+                {isEplLeague && (
+                  <aside className="w-full xl:w-[200px] shrink-0 xl:sticky xl:top-20 order-2 xl:order-1">
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-xl text-center">
+                      <div className="text-[10px] font-black uppercase tracking-[0.18em] text-amber-400/90 mb-3">
+                        Proudly Sponsored By
+                      </div>
+                      <div className="w-full flex items-center justify-center bg-slate-950/75 rounded-xl p-3 border border-slate-800/80">
+                        <img
+                          src={lcbLogo}
+                          alt="EPL Sponsor"
+                          onError={handleSponsorImgError}
+                          className="w-full max-w-[170px] xl:max-w-full max-h-48 xl:max-h-72 h-auto object-contain mx-auto"
+                        />
+                      </div>
+                    </div>
+                  </aside>
+                )}
+
+                <div className={`space-y-3.5 min-w-0 ${isEplLeague ? 'order-1 xl:order-2' : ''}`}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-900/80 border border-slate-800 p-3 sm:px-4 sm:py-2.5 rounded-xl gap-2.5">
                     <div className="flex items-center justify-between sm:justify-start gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -3445,8 +3506,12 @@ export default function App() {
                   )}
                 </div>
 
-                {/* SIDE SPONSOR BANNER: smi.png (Clickable link to Blendsmiths, natural aspect ratio without distortion) */}
-                <aside className="w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20">
+                {/* RIGHT-HAND SPONSOR BANNER: smi.png (Clickable link to Blendsmiths, natural aspect ratio without distortion) */}
+                <aside
+                  className={`w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20 ${
+                    isEplLeague ? 'order-3' : ''
+                  }`}
+                >
                   <a
                     href={BLENDSMITHS_URL}
                     target="_blank"
