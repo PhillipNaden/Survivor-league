@@ -1,8 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
 import { supabase } from './lib/supabase';
-import bleLogo from './assets/ble.png';
-import jacLogo from './assets/jac.png';
-import smiLogo from './assets/smi.png';
 import {
   Heart,
   Trophy,
@@ -38,6 +35,10 @@ import {
   Check,
   Share2
 } from 'lucide-react';
+
+const bleLogo = '/sponsors/ble.png';
+const jacLogo = '/sponsors/jac.png';
+const smiLogo = '/sponsors/smi.png';
 
 const BLENDSMITHS_URL =
   'https://www.blendsmiths.com/?srsltid=AY6E962gKLDxz1trkuFjGS9fqM6FM7oCoJiJV08frMifScCLGMsULT1Z';
@@ -1739,7 +1740,7 @@ export default function App() {
     }
   };
 
-  // ONE-CLICK SELECTION: Immediately saves pick to Supabase and highlights the team in Gold
+  // ONE-CLICK SELECTION: Immediately confirms pick and highlights the team in Gold
   const handleSelectTeam = async (team, fixtureText) => {
     if (pickBusy) return;
     const teamIdStr = String(team.id);
@@ -2054,6 +2055,10 @@ export default function App() {
     }
   };
 
+  const handleSponsorImgError = (e) => {
+    e.currentTarget.style.display = 'none';
+  };
+
   if (authChecking) {
     return (
       <div className="min-h-dvh w-full bg-slate-950 text-slate-300 flex items-center justify-center p-4 font-sans">
@@ -2083,6 +2088,7 @@ export default function App() {
               <img
                 src={bleLogo}
                 alt="Sponsor"
+                onError={handleSponsorImgError}
                 className="max-h-full max-w-full w-auto h-auto object-contain"
               />
             </div>
@@ -2291,6 +2297,7 @@ export default function App() {
               <img
                 src={jacLogo}
                 alt="Sponsor"
+                onError={handleSponsorImgError}
                 className="max-h-full max-w-full w-auto h-auto object-contain"
               />
             </div>
@@ -3455,6 +3462,7 @@ export default function App() {
                       <img
                         src={smiLogo}
                         alt="Blendsmiths"
+                        onError={handleSponsorImgError}
                         className="w-full max-w-[180px] xl:max-w-full max-h-48 xl:max-h-72 h-auto object-contain mx-auto"
                       />
                     </div>
