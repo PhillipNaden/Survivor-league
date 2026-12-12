@@ -301,29 +301,43 @@ function getActiveSeasonInfo(sportCode) {
   };
 }
 
+// Always choose the earliest round whose first kickoff is still in the future
 function detectCurrentLeagueRound(sportCode, fixturesList) {
   const nowMs = Date.now();
   const sportFixtures = (fixturesList || []).filter((f) => f.sport === sportCode);
 
   if (sportFixtures.length > 0) {
-    const roundEarliest = new Map();
+    const roundInfo = new Map();
     sportFixtures.forEach((f) => {
       const r = Number(f.round_number);
       const t = new Date(f.kickoff_utc).getTime();
+      const finished = String(f.status || '').toUpperCase() === 'FINISHED';
       if (!isNaN(r) && !isNaN(t)) {
-        if (!roundEarliest.has(r) || t < roundEarliest.get(r)) {
-          roundEarliest.set(r, t);
+        const existing = roundInfo.get(r);
+        if (!existing) {
+          roundInfo.set(r, { earliest: t, anyFinished: finished });
+        } else {
+          if (t < existing.earliest) existing.earliest = t;
+          if (finished) existing.anyFinished = true;
         }
       }
     });
 
-    const sortedRounds = Array.from(roundEarliest.entries()).sort((a, b) => a[0] - b[0]);
-    const upcoming = sortedRounds.find(([, earliestKickoff]) => earliestKickoff > nowMs);
-    if (upcoming) return upcoming[0];
-    if (sortedRounds.length > 0) return sortedRounds[sortedRounds.length - 1][0];
+    const sortedRounds = Array.from(roundInfo.entries()).sort((a, b) => a[0] - b[0]);
+    const unstartedUpcoming = sortedRounds.find(
+      ([, info]) => info.earliest > nowMs && !info.anyFinished
+    );
+    if (unstartedUpcoming) return unstartedUpcoming[0];
+
+    const anyFuture = sortedRounds.find(([, info]) => info.earliest > nowMs);
+    if (anyFuture) return anyFuture[0];
+
+    if (sortedRounds.length > 0) {
+      return sortedRounds[sortedRounds.length - 1][0] + 1;
+    }
   }
 
-  return sportCode === 'EPL' ? 11 : 1;
+  return 1;
 }
 
 const TEAM_NAME_ALIASES = {
@@ -839,7 +853,7 @@ export default function App() {
   };
 
   // =========================================================================
-  // 1. AUTOMATIC MISSED-PICK ENFORCEMENT (Resets pool automatically per cycle)
+  // 1. AUTOMATIC MISSED-PICK ENFORCEMENT (Only for rounds after league creation)
   // =========================================================================
   useEffect(() => {
     if (
@@ -851,6 +865,10 @@ export default function App() {
     ) {
       return;
     }
+
+    const leagueCreatedMs = activeEntry.createdAt
+      ? new Date(activeEntry.createdAt).getTime()
+      : 0;
 
     const maxCompRounds = Math.max(teams.length * 2, 38);
     const startedCompRounds = [];
@@ -869,7 +887,7 @@ export default function App() {
 
       try {
         for (const member of leagueMembers) {
-          if (member.lives <= 0 || member.status === 'eliminated') continue;
+          if (Number(member.lives) <= 0 || member.status === 'eliminated') continue;
 
           const memberPicks = [
             ...allLeaguePicks.filter((p) => p.user_id === member.user_id)
@@ -898,6 +916,12 @@ export default function App() {
             );
 
             if (matches.length === 0) continue;
+
+            // CRITICAL SAFEGUARD: Never auto-pick or penalize a round that kicked off before this comp was created
+            const roundFirstKickoffMs = matches[0].kickoffUTC.getTime();
+            if (leagueCreatedMs > 0 && roundFirstKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
+              continue;
+            }
 
             const playingTeamIds = new Set();
             matches.forEach((m) => {
@@ -984,6 +1008,7 @@ export default function App() {
   }, [
     nowTick,
     activeEntry?.compId,
+    activeEntry?.createdAt,
     teams.length,
     leagueMembers.length,
     allLeaguePicks.length,
@@ -1006,6 +1031,10 @@ export default function App() {
     ) {
       return;
     }
+
+    const leagueCreatedMs = activeEntry.createdAt
+      ? new Date(activeEntry.createdAt).getTime()
+      : 0;
 
     const picksToEvaluate = allLeaguePicks.filter(
       (p) =>
@@ -1040,6 +1069,12 @@ export default function App() {
           );
 
           if (!fixture || fixture.status !== 'FINISHED') continue;
+
+          // CRITICAL SAFEGUARD: Never grade fixtures that kicked off before the competition existed
+          const fixtureKickoffMs = new Date(fixture.kickoff_utc).getTime();
+          if (leagueCreatedMs > 0 && fixtureKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
+            continue;
+          }
 
           const hasScores =
             fixture.home_score !== null &&
@@ -1156,6 +1191,7 @@ export default function App() {
     settleFinishedFixtures();
   }, [
     activeEntry?.compId,
+    activeEntry?.createdAt,
     activeEntry?.league,
     activeEntry?.totalLives,
     teams.length,
@@ -1179,11 +1215,9 @@ export default function App() {
       return;
     }
 
-    // Only check after every single game in the current round has finished
     const allRoundGamesFinished = roundMatches.every((m) => m.status === 'FINISHED');
     if (!allRoundGamesFinished) return;
 
-    // Ensure every pick in this round has finished settling
     const unsettledInRound = allLeaguePicks.some(
       (p) =>
         Number(p.round_number) === Number(currentRound) &&
@@ -1191,7 +1225,6 @@ export default function App() {
     );
     if (unsettledInRound) return;
 
-    // Check if exactly 1 survivor remains alive in the entire league
     const aliveMembers = leagueMembers.filter(
       (m) => Number(m.lives) > 0 && m.status !== 'eliminated'
     );
@@ -1457,7 +1490,8 @@ export default function App() {
     setActiveEntry({
       league: sportCode,
       season: membership.leagues.season || getActiveSeasonInfo(sportCode).label,
-      startRound: Number(membership.leagues.start_round || (sportCode === 'EPL' ? 11 : 1)),
+      startRound: Number(membership.leagues.start_round || 1),
+      createdAt: membership.leagues.created_at || null,
       totalLives: membership.leagues.starting_lives || 1,
       remainingLives: membership.lives,
       memberStatus: membership.status || (Number(membership.lives) <= 0 ? 'eliminated' : 'active'),
@@ -1511,7 +1545,8 @@ export default function App() {
       entry: {
         league: sportCode,
         season: comp.season || getActiveSeasonInfo(sportCode).label,
-        startRound: Number(comp.start_round || (sportCode === 'EPL' ? 11 : 1)),
+        startRound: Number(comp.start_round || 1),
+        createdAt: comp.created_at || null,
         totalLives: comp.starting_lives,
         remainingLives: comp.starting_lives,
         memberStatus: 'active',
@@ -1740,7 +1775,7 @@ export default function App() {
     async function loadTournamentData() {
       setLoading(true);
       const sportCode = activeEntry.league || 'NRL';
-      const compStartRound = Number(activeEntry.startRound || (sportCode === 'EPL' ? 11 : 1));
+      const compStartRound = Number(activeEntry.startRound || 1);
 
       try {
         let [teamsRes, schedRes, fixRes] = await Promise.all([
@@ -2241,17 +2276,24 @@ export default function App() {
         }
       }
 
+      // Refresh fixtures first so start_round always picks the next unstarted round
+      const sportTeamsForSync = FALLBACK_TEAMS[formSport] || [];
+      const syncedFresh = await syncLiveFixtures(formSport, sportTeamsForSync, true);
+
+      let fixturesForStartDetect = syncedFresh || [];
+      if (fixturesForStartDetect.length === 0) {
+        const { data: existingFixtures } = await supabase
+          .from('fixtures')
+          .select('sport, round_number, kickoff_utc, status')
+          .eq('sport', formSport);
+        fixturesForStartDetect = existingFixtures || [];
+      }
+
+      const detectedStartRound = detectCurrentLeagueRound(formSport, fixturesForStartDetect);
       const generatedCode = Math.random().toString(36).substring(2, 8).toUpperCase();
       const activeSeasonLabel = getActiveSeasonInfo(formSport).label;
       const isWildcardEpl = formGameMode === 'wildcard' && formSport === 'EPL';
       const shieldsCount = isWildcardEpl ? Number(formDrawShields) : 0;
-
-      const { data: existingFixtures } = await supabase
-        .from('fixtures')
-        .select('sport, round_number, kickoff_utc')
-        .eq('sport', formSport);
-
-      const detectedStartRound = detectCurrentLeagueRound(formSport, existingFixtures || []);
 
       const { data: comp, error: compErr } = await supabase
         .from('leagues')
@@ -2300,6 +2342,7 @@ export default function App() {
         league: comp.sport || formSport,
         season: comp.season || activeSeasonLabel,
         startRound: Number(comp.start_round || detectedStartRound),
+        createdAt: comp.created_at || new Date().toISOString(),
         totalLives: comp.starting_lives,
         remainingLives: comp.starting_lives,
         memberStatus: 'active',
@@ -3142,6 +3185,7 @@ export default function App() {
                             league: selectedLeague,
                             season: getActiveSeasonInfo(selectedLeague).label,
                             startRound: detectCurrentLeagueRound(selectedLeague, dbFixtures),
+                            createdAt: new Date().toISOString(),
                             totalLives: count,
                             remainingLives: count,
                             memberStatus: 'active',
