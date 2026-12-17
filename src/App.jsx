@@ -82,6 +82,22 @@ function getSafeTimeZone() {
   }
 }
 
+function formatCountdown(targetDate, nowMs) {
+  if (!targetDate || isNaN(targetDate.getTime())) return null;
+  const diffMs = targetDate.getTime() - nowMs;
+  if (diffMs <= 0) return null;
+
+  const totalSec = Math.floor(diffMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  if (mins > 0) return `${mins}m`;
+  return `${totalSec}s`;
+}
+
 function SportBallIcon({ sport, className = 'w-4 h-4' }) {
   if (sport === 'AFL') {
     return (
@@ -619,6 +635,7 @@ export default function App() {
   const [copiedCode, setCopiedCode] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [myLeagues, setMyLeagues] = useState([]);
+  const [lobbyTipStatus, setLobbyTipStatus] = useState({});
 
   const [activeEntry, setActiveEntry] = useState(null);
   const [setupStep, setSetupStep] = useState('league');
@@ -795,6 +812,62 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  // Load quick Tipped / Needs Tip status for each league card in the Lobby
+  useEffect(() => {
+    if (!session?.user?.id || myLeagues.length === 0) {
+      setLobbyTipStatus({});
+      return;
+    }
+    let cancelled = false;
+
+    async function loadLobbyTipIndicators() {
+      try {
+        const leagueIds = myLeagues.map((m) => m.league_id).filter(Boolean);
+        if (leagueIds.length === 0) return;
+
+        const [myPicksRes, allFixRes] = await Promise.all([
+          supabase
+            .from('picks')
+            .select('league_id, round_number')
+            .eq('user_id', session.user.id)
+            .in('league_id', leagueIds),
+          supabase.from('fixtures').select('sport, round_number, kickoff_utc, status')
+        ]);
+
+        if (cancelled) return;
+
+        const fixList = allFixRes.data || [];
+        const myPicksList = myPicksRes.data || [];
+        const statusMap = {};
+
+        myLeagues.forEach((m) => {
+          const isElim = Number(m.lives) <= 0 || m.status === 'eliminated';
+          if (isElim) {
+            statusMap[m.league_id] = 'eliminated';
+            return;
+          }
+          const sport = m.leagues?.sport || 'NRL';
+          const startRnd = Number(m.leagues?.start_round || 1);
+          const nextActualRnd = detectCurrentLeagueRound(sport, fixList);
+          const compRnd = Math.max(1, nextActualRnd - startRnd + 1);
+          const hasPick = myPicksList.some(
+            (p) => p.league_id === m.league_id && Number(p.round_number) === compRnd
+          );
+          statusMap[m.league_id] = hasPick ? 'tipped' : 'needs_tip';
+        });
+
+        setLobbyTipStatus(statusMap);
+      } catch {
+        // Non-blocking indicator
+      }
+    }
+
+    loadLobbyTipIndicators();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, myLeagues]);
+
   const startLeagueRound = Number(activeEntry?.startRound || 1);
   const getActualLeagueRound = (compRoundNum) =>
     startLeagueRound + (Number(compRoundNum) - 1);
@@ -853,7 +926,7 @@ export default function App() {
   };
 
   // =========================================================================
-  // 1. AUTOMATIC MISSED-PICK ENFORCEMENT (Only for rounds after league creation)
+  // 1. CLIENT FALLBACK FOR MISSED-PICK ENFORCEMENT (Server pg_cron is primary)
   // =========================================================================
   useEffect(() => {
     if (
@@ -917,7 +990,6 @@ export default function App() {
 
             if (matches.length === 0) continue;
 
-            // CRITICAL SAFEGUARD: Never auto-pick or penalize a round that kicked off before this comp was created
             const roundFirstKickoffMs = matches[0].kickoffUTC.getTime();
             if (leagueCreatedMs > 0 && roundFirstKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
               continue;
@@ -1070,7 +1142,6 @@ export default function App() {
 
           if (!fixture || fixture.status !== 'FINISHED') continue;
 
-          // CRITICAL SAFEGUARD: Never grade fixtures that kicked off before the competition existed
           const fixtureKickoffMs = new Date(fixture.kickoff_utc).getTime();
           if (leagueCreatedMs > 0 && fixtureKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
             continue;
@@ -1098,7 +1169,6 @@ export default function App() {
           const didTeamWin = !fixtureIsDraw && resolvedWinner === pickedTeam.short_code;
           const isProtectedDraw = fixtureIsDraw && Boolean(pick.draw_shield_used);
 
-          // Case A: Repair a Draw Shield pick that was wrongly marked as a loss earlier
           if (pick.status === 'loss' && isProtectedDraw) {
             const { error: repairErr } = await supabase
               .from('picks')
@@ -1131,7 +1201,6 @@ export default function App() {
 
           if (pick.status === 'loss') continue;
 
-          // Case B: Normal settlement (Win or Draw Shield protected draw -> win; otherwise -> loss)
           if (didTeamWin || isProtectedDraw) {
             const { error: winErr } = await supabase
               .from('picks')
@@ -1931,6 +2000,16 @@ export default function App() {
         (myMemberRow && (Number(myMemberRow.lives) <= 0 || myMemberRow.status === 'eliminated')))
   );
 
+  // Warning state: player is alive, current round is open & released, and they haven't picked yet
+  const needsTipThisRound = Boolean(
+    activeEntry &&
+      !loading &&
+      !isCurrentPlayerEliminated &&
+      areRoundFixturesReleased &&
+      !isCurrentRoundLocked &&
+      !activeRoundPick
+  );
+
   // EPL Wildcard Draw Shield State
   const isEplWildcardLeague =
     activeEntry?.league === 'EPL' && activeEntry?.gameMode === 'wildcard';
@@ -2276,7 +2355,6 @@ export default function App() {
         }
       }
 
-      // Refresh fixtures first so start_round always picks the next unstarted round
       const sportTeamsForSync = FALLBACK_TEAMS[formSport] || [];
       const syncedFresh = await syncLiveFixtures(formSport, sportTeamsForSync, true);
 
@@ -2679,6 +2757,10 @@ export default function App() {
   const maxRoundDisplay = Math.max(currentRound + 3, 12);
   const horizontalRounds = Array.from({ length: maxRoundDisplay }, (_, i) => i + 1);
   const currentRoundKickoff = activeEntry ? getRoundFirstKickoff(currentRound) : null;
+  const lockoutCountdown =
+    areRoundFixturesReleased && !isCurrentRoundLocked && currentRoundKickoff
+      ? formatCountdown(currentRoundKickoff, nowTick)
+      : null;
   const isEplLeague = activeEntry?.league === 'EPL';
 
   return (
@@ -2897,7 +2979,11 @@ export default function App() {
                       R{currentRound} ({getRoundBracketLabel(currentRound, true)})
                     </div>
                     <div className="font-bold text-xs text-amber-300 truncate max-w-[115px] mt-0.5">
-                      {activeRoundPick ? activeRoundPick.team_name : 'None'}
+                      {activeRoundPick
+                        ? `${activeRoundPick.team_name}${
+                            activeRoundPick.draw_shield_used ? ' [Shield]' : ''
+                          }`
+                        : 'None'}
                     </div>
                   </div>
                 </div>
@@ -2940,7 +3026,7 @@ export default function App() {
           sidebarPinned ? 'md:ml-72' : 'md:ml-14'
         }`}
       >
-        {/* Clean Top Header Bar (How to Play, Leagues & Log Out live in the left sidebar) */}
+        {/* Clean Top Header Bar */}
         <header className="w-full flex items-center justify-between gap-2 px-3 sm:px-5 py-3 bg-slate-900/95 border-b border-amber-500/20 backdrop-blur-sm sticky top-0 z-30 shadow-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -3029,6 +3115,7 @@ export default function App() {
                     {myLeagues.map((m) => {
                       const code = m.leagues?.invite_code;
                       const isCopied = copiedCode === code;
+                      const tipStatus = lobbyTipStatus[m.league_id];
 
                       return (
                         <div
@@ -3060,6 +3147,16 @@ export default function App() {
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-blue-300 shrink-0">
                                   {m.leagues?.sport || 'NRL'} {m.leagues?.season || ''}
                                 </span>
+                                {tipStatus === 'tipped' && (
+                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-600/60 text-emerald-300">
+                                    Tipped ✓
+                                  </span>
+                                )}
+                                {tipStatus === 'needs_tip' && (
+                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/70 text-amber-300">
+                                    Needs Tip!
+                                  </span>
+                                )}
                                 {m.leagues?.game_mode === 'wildcard' && (
                                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300">
                                     Wildcard
@@ -3215,7 +3312,7 @@ export default function App() {
         ) : (
           /* View 2: Tabbed League Workspace ("Pick Teams" | "Standings" | "Message Board") */
           <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
-            {/* League Header + Custom League Logo + Copy Invite Link + Admin Button + 3-Tab Switcher */}
+            {/* League Header + Custom League Logo + Copy Invite Link + Countdown + 3-Tab Switcher */}
             <div className="flex flex-col md:flex-row md:items-center justify-between bg-slate-900 border border-slate-800 p-3 sm:px-4 sm:py-3 rounded-xl gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {activeEntry.logoUrl ? (
@@ -3299,9 +3396,16 @@ export default function App() {
                         <Lock className="w-2.5 h-2.5" /> Locked
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-[10px] font-bold">
-                        Open
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-[10px] font-bold">
+                          Open
+                        </span>
+                        {lockoutCountdown && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-200 text-[10px] font-black">
+                            Locks in {lockoutCountdown}
+                          </span>
+                        )}
+                      </>
                     )}
                     <span className="inline-flex md:hidden items-center px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
                       <LivesDisplay
@@ -3319,7 +3423,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('picks')}
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 md:py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
+                  className={`relative flex items-center justify-center gap-1.5 px-2.5 py-2 md:py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
                     activeTab === 'picks'
                       ? 'bg-blue-600 text-white shadow'
                       : 'text-slate-400 hover:text-white'
@@ -3327,6 +3431,12 @@ export default function App() {
                 >
                   <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Pick Teams</span>
+                  {needsTipThisRound && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"
+                      title="You haven't tipped for this open round yet"
+                    />
+                  )}
                 </button>
 
                 <button
@@ -3361,6 +3471,29 @@ export default function App() {
               </div>
             </div>
 
+            {/* Compact Unpicked Open Round Reminder Banner on Standings / Board */}
+            {needsTipThisRound && activeTab !== 'picks' && (
+              <div className="px-3.5 py-2.5 bg-amber-950/60 border border-amber-500/60 rounded-xl text-xs text-amber-100 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    You haven&apos;t tipped for{' '}
+                    <strong>
+                      Round {currentRound} ({getRoundBracketLabel(currentRound)})
+                    </strong>{' '}
+                    yet{lockoutCountdown ? ` — locks in ${lockoutCountdown}` : ''}.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('picks')}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] shrink-0 transition"
+                >
+                  Pick Now
+                </button>
+              </div>
+            )}
+
             {statusMessage && (
               <div className="px-3.5 py-2.5 bg-amber-950/60 border border-amber-500/70 rounded-xl text-xs text-amber-100 flex items-start sm:items-center justify-between gap-2 shadow">
                 <div className="flex items-start sm:items-center gap-2">
@@ -3379,8 +3512,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS (One-Click Gold Confirmed) + SPONSOR BANNERS
-                (No Sync button; EPL shows lcb.png on the left + smi.png on the right)
+                TAB 1: HEAD-TO-HEAD MATCHUPS (Gold Pick + Blue Shield Outline)
             =============================================================== */}
             {activeTab === 'picks' && (
               <div
@@ -3490,7 +3622,7 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Prev + Direct Round Dropdown + Next */}
+                      {/* Prev + Direct Round Dropdown (shows [Shield] when active) + Next */}
                       <div className="flex items-center gap-1.5 w-full sm:w-auto">
                         <button
                           type="button"
@@ -3518,7 +3650,11 @@ export default function App() {
                             return (
                               <option key={rNum} value={rNum} className="bg-slate-900 text-white">
                                 R{rNum} ({getRoundBracketLabel(rNum, true)})
-                                {roundPick ? ` • ${roundPick.team_name}` : ''}
+                                {roundPick
+                                  ? ` • ${roundPick.team_name}${
+                                      roundPick.draw_shield_used ? ' [Shield]' : ''
+                                    }`
+                                  : ''}
                               </option>
                             );
                           })}
@@ -3604,12 +3740,14 @@ export default function App() {
                         const roundLocked = isCurrentRoundLocked || gameStarted;
 
                         const pickStatus = activeRoundPick?.status;
+                        const hasDrawShieldHere = Boolean(activeRoundPick?.draw_shield_used);
+
                         const homePickWon =
                           homeSelectedHere &&
                           (pickStatus === 'win' ||
                             (isFinished &&
                               ((!matchIsDraw && resolvedWinner === home.short_code) ||
-                                (matchIsDraw && Boolean(activeRoundPick?.draw_shield_used)))));
+                                (matchIsDraw && hasDrawShieldHere))));
                         const homePickLost =
                           homeSelectedHere &&
                           (pickStatus === 'loss' || (isFinished && !homePickWon));
@@ -3619,7 +3757,7 @@ export default function App() {
                           (pickStatus === 'win' ||
                             (isFinished &&
                               ((!matchIsDraw && resolvedWinner === away.short_code) ||
-                                (matchIsDraw && Boolean(activeRoundPick?.draw_shield_used)))));
+                                (matchIsDraw && hasDrawShieldHere))));
                         const awayPickLost =
                           awaySelectedHere &&
                           (pickStatus === 'loss' || (isFinished && !awayPickWon));
@@ -3627,6 +3765,7 @@ export default function App() {
                         const cardWon = homePickWon || awayPickWon;
                         const cardLost = homePickLost || awayPickLost;
                         const cardSelected = homeSelectedHere || awaySelectedHere;
+                        const cardShieldActive = cardSelected && hasDrawShieldHere;
 
                         const homeDisabled =
                           pickBusy ||
@@ -3656,6 +3795,8 @@ export default function App() {
                                 ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-lg'
                                 : cardLost
                                 ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
+                                : cardShieldActive
+                                ? 'border-sky-400 ring-2 ring-sky-400/75 shadow-[0_0_20px_rgba(56,189,248,0.3)]'
                                 : cardSelected
                                 ? 'border-amber-400 ring-1 ring-amber-400/60 shadow-lg'
                                 : 'border-slate-800'
@@ -3710,6 +3851,12 @@ export default function App() {
                                     ) : homeSelectedHere ? (
                                       <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                                     ) : null}
+                                    {homeSelectedHere && hasDrawShieldHere && (
+                                      <Shield
+                                        className="w-3.5 h-3.5 text-sky-400 shrink-0"
+                                        title="Draw Shield Active"
+                                      />
+                                    )}
                                     {isFinished && resolvedWinner === home.short_code && (
                                       <span className="text-[9px] font-black px-1 rounded bg-emerald-500/20 text-emerald-300">
                                         WIN
@@ -3784,6 +3931,12 @@ export default function App() {
                                         WIN
                                       </span>
                                     )}
+                                    {awaySelectedHere && hasDrawShieldHere && (
+                                      <Shield
+                                        className="w-3.5 h-3.5 text-sky-400 shrink-0"
+                                        title="Draw Shield Active"
+                                      />
+                                    )}
                                     {awayPickWon ? (
                                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                     ) : awayPickLost ? (
@@ -3845,13 +3998,22 @@ export default function App() {
                                   ? 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200 font-bold'
                                   : cardLost
                                   ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
+                                  : cardShieldActive
+                                  ? 'bg-amber-950/95 border-sky-400/70 text-amber-200 font-bold'
                                   : cardSelected
                                   ? 'bg-amber-950/95 border-amber-500/60 text-amber-200 font-bold'
                                   : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
                               }`}
                             >
-                              <Clock className="w-3 h-3 opacity-75 shrink-0" />
-                              <span>{isFinished ? finishedFooterText : localGameTime}</span>
+                              {cardShieldActive && !isFinished ? (
+                                <Shield className="w-3 h-3 text-sky-400 shrink-0" />
+                              ) : (
+                                <Clock className="w-3 h-3 opacity-75 shrink-0" />
+                              )}
+                              <span>
+                                {isFinished ? finishedFooterText : localGameTime}
+                                {cardShieldActive && !isFinished ? ' • Draw Shield Active' : ''}
+                              </span>
                             </div>
                           </div>
                         );
@@ -3916,7 +4078,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS (~25% narrower max-w-4xl, clean green/red fill without ticks/crosses)
+                TAB 2: STANDINGS (~25% narrower max-w-4xl, clean green/red fill, mobile polish)
             =============================================================== */}
             {activeTab === 'standings' && (
               <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl max-w-4xl w-full min-w-0 mx-auto">
@@ -3942,7 +4104,7 @@ export default function App() {
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                          <th className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-950 z-10 min-w-[105px] sm:min-w-[140px]">
+                          <th className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-950 z-10 min-w-[120px] sm:min-w-[155px]">
                             Player
                           </th>
                           <th className="py-2 px-2 text-center min-w-[66px] sm:min-w-[78px]">
@@ -3994,19 +4156,21 @@ export default function App() {
                                   : 'hover:bg-slate-800/30'
                               }
                             >
-                              <td className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-900 z-10 whitespace-nowrap font-bold max-w-[115px] sm:max-w-[155px]">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[11px] font-mono text-slate-500">
+                              <td className="py-2 px-2.5 sm:px-3 sticky left-0 bg-slate-900 z-10 whitespace-nowrap font-bold max-w-[140px] sm:max-w-[175px]">
+                                <div className="flex items-start sm:items-center gap-1.5">
+                                  <span className="text-[11px] font-mono text-slate-500 mt-0.5 sm:mt-0">
                                     {idx + 1}.
                                   </span>
-                                  <span className="text-white text-xs sm:text-sm truncate">
-                                    {displayName}
-                                  </span>
-                                  {isMe && (
-                                    <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/20 text-blue-300 font-black shrink-0">
-                                      YOU
+                                  <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-1.5 min-w-0">
+                                    <span className="text-white text-[11px] sm:text-sm truncate">
+                                      {displayName}
                                     </span>
-                                  )}
+                                    {isMe && (
+                                      <span className="text-[8px] sm:text-[9px] px-1 py-0.5 rounded bg-blue-500/20 text-blue-300 font-black w-fit shrink-0">
+                                        YOU
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </td>
 
@@ -4564,7 +4728,7 @@ export default function App() {
                     <strong className="text-white">Standard League:</strong> Classic Last Man Standing rules across NRL, AFL, or EPL.
                   </li>
                   <li>
-                    <strong className="text-white">Wildcard League (EPL Only):</strong> League creators can grant every player <strong className="text-sky-300">1, 2, or 3 Draw Shields</strong>. Before an EPL round kicks off, tap <strong className="text-sky-300">Draw Shield</strong> on your pick—if your team draws, you keep your life instead of losing it.
+                    <strong className="text-white">Wildcard League (EPL Only):</strong> League creators can grant every player <strong className="text-sky-300">1, 2, or 3 Draw Shields</strong>. Before an EPL round kicks off, tap <strong className="text-sky-300">Draw Shield</strong> on your pick—your gold pick will show a <strong className="text-sky-300">blue shield outline</strong> and <strong className="text-sky-300">[Shield]</strong> in the round dropdown. If your team draws, you keep your life.
                   </li>
                 </ul>
               </div>
@@ -4572,14 +4736,14 @@ export default function App() {
               <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-emerald-400">
                   <Clock className="w-4 h-4 shrink-0" />
-                  <span>3. Kickoff Locks & Missed Tip Protection</span>
+                  <span>3. Kickoff Locks & Automatic Missed Tip Protection</span>
                 </div>
                 <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
                   <li>
                     <strong className="text-white">Tips Stay Secret Until Kickoff:</strong> Other players see <span className="text-amber-300 font-semibold">Tipped</span> with a padlock until the round&apos;s first game starts.
                   </li>
                   <li>
-                    <strong className="text-white">Missed Tip Auto-Assignment:</strong> If you forget to enter a tip before the first game kicks off, the system automatically assigns a random available club you haven&apos;t used yet (<span className="text-amber-300 font-semibold">AUTO</span>).
+                    <strong className="text-white">Server-Side Auto-Assignment:</strong> If you forget to enter a tip before the first game kicks off, the server automatically assigns a random available club you haven&apos;t used yet (<span className="text-amber-300 font-semibold">AUTO</span>)—even if nobody logs in that week.
                   </li>
                 </ul>
               </div>
