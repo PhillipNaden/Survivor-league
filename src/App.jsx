@@ -317,7 +317,7 @@ function getActiveSeasonInfo(sportCode) {
   };
 }
 
-// Always choose the earliest round whose first kickoff is still in the future
+// Always choose the earliest round whose first kickoff is strictly in the future
 function detectCurrentLeagueRound(sportCode, fixturesList) {
   const nowMs = Date.now();
   const sportFixtures = (fixturesList || []).filter((f) => f.sport === sportCode);
@@ -590,16 +590,6 @@ function findActiveCompRound(
   return 1;
 }
 
-function pickDeterministicRandomTeam(availableTeams, seedStr) {
-  let hash = 2166136261;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash ^= seedStr.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const index = Math.abs(hash) % availableTeams.length;
-  return availableTeams[index];
-}
-
 function getCycleNumber(compRoundNumber, totalTeamsCount) {
   const poolSize = Math.max(Number(totalTeamsCount || 18), 1);
   return Math.floor((Math.max(Number(compRoundNumber || 1), 1) - 1) / poolSize) + 1;
@@ -677,7 +667,6 @@ export default function App() {
   const [syncingFixtures, setSyncingFixtures] = useState(false);
   const [pickBusy, setPickBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
-  const autoResolveRunningRef = useRef(false);
   const scoringRunningRef = useRef(false);
 
   const LEAGUE_CONFIG = {
@@ -925,171 +914,11 @@ export default function App() {
     return nowTick >= matches[0].kickoffUTC.getTime();
   };
 
-  // =========================================================================
-  // 1. CLIENT FALLBACK FOR MISSED-PICK ENFORCEMENT (Server pg_cron is primary)
-  // =========================================================================
-  useEffect(() => {
-    if (
-      !activeEntry?.compId ||
-      !teams.length ||
-      !leagueMembers.length ||
-      loading ||
-      autoResolveRunningRef.current
-    ) {
-      return;
-    }
-
-    const leagueCreatedMs = activeEntry.createdAt
-      ? new Date(activeEntry.createdAt).getTime()
-      : 0;
-
-    const maxCompRounds = Math.max(teams.length * 2, 38);
-    const startedCompRounds = [];
-    for (let r = 1; r <= maxCompRounds; r++) {
-      if (isRoundStarted(r)) {
-        startedCompRounds.push(r);
-      }
-    }
-
-    if (startedCompRounds.length === 0) return;
-
-    async function enforceMissedPicksForStartedRounds() {
-      autoResolveRunningRef.current = true;
-      let anyChangeMade = false;
-      let myAutoNotice = '';
-
-      try {
-        for (const member of leagueMembers) {
-          if (Number(member.lives) <= 0 || member.status === 'eliminated') continue;
-
-          const memberPicks = [
-            ...allLeaguePicks.filter((p) => p.user_id === member.user_id)
-          ];
-          const pickedRounds = new Set(memberPicks.map((p) => Number(p.round_number)));
-
-          for (const compRnd of startedCompRounds) {
-            if (pickedRounds.has(compRnd)) continue;
-
-            const currentCycle = getCycleNumber(compRnd, teams.length);
-            const usedTeamIdsInCycle = new Set(
-              memberPicks
-                .filter(
-                  (p) => getCycleNumber(Number(p.round_number), teams.length) === currentCycle
-                )
-                .map((p) => String(p.team_id))
-            );
-
-            const actualRnd = getActualLeagueRound(compRnd);
-            const { matches, byeTeam } = buildRoundMatchups(
-              teams,
-              activeEntry.league || 'NRL',
-              compRnd,
-              actualRnd,
-              dbFixtures
-            );
-
-            if (matches.length === 0) continue;
-
-            const roundFirstKickoffMs = matches[0].kickoffUTC.getTime();
-            if (leagueCreatedMs > 0 && roundFirstKickoffMs <= leagueCreatedMs) {
-              continue;
-            }
-
-            const playingTeamIds = new Set();
-            matches.forEach((m) => {
-              playingTeamIds.add(String(m.home.id));
-              playingTeamIds.add(String(m.away.id));
-            });
-
-            const availableTeams = teams.filter(
-              (t) =>
-                playingTeamIds.has(String(t.id)) &&
-                !usedTeamIdsInCycle.has(String(t.id)) &&
-                (!byeTeam || String(t.id) !== String(byeTeam.id))
-            );
-
-            if (availableTeams.length > 0) {
-              const randomTeam = pickDeterministicRandomTeam(
-                availableTeams,
-                `${activeEntry.compId}:${member.user_id}:r${compRnd}`
-              );
-
-              const { error } = await supabase.from('picks').upsert(
-                {
-                  league_id: activeEntry.compId,
-                  user_id: member.user_id,
-                  round_number: compRnd,
-                  team_id: randomTeam.id,
-                  status: 'auto_pick'
-                },
-                { onConflict: 'league_id,user_id,round_number' }
-              );
-
-              if (!error) {
-                memberPicks.push({
-                  round_number: compRnd,
-                  team_id: randomTeam.id
-                });
-                pickedRounds.add(compRnd);
-                anyChangeMade = true;
-                if (member.user_id === session?.user?.id) {
-                  myAutoNotice = `No tip entered before Round ${compRnd} (${getRoundBracketLabel(
-                    compRnd
-                  )}) kickoff — ${randomTeam.name} was automatically assigned.`;
-                }
-              }
-            } else {
-              const penaltyKey = `lms_no_team_penalty_${activeEntry.compId}_${member.user_id}_r${compRnd}`;
-              if (!safeGetStorage(penaltyKey)) {
-                const newLives = Math.max(0, Number(member.lives) - 1);
-                const newStatus = newLives <= 0 ? 'eliminated' : 'active';
-
-                const { error } = await supabase
-                  .from('league_members')
-                  .update({ lives: newLives, status: newStatus })
-                  .eq('id', member.id);
-
-                if (!error) {
-                  safeSetStorage(penaltyKey, '1');
-                  member.lives = newLives;
-                  member.status = newStatus;
-                  anyChangeMade = true;
-                  if (member.user_id === session?.user?.id) {
-                    myAutoNotice = `No tip entered and no unused teams left for Round ${compRnd} (${getRoundBracketLabel(
-                      compRnd
-                    )}) — 1 life automatically deducted.`;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        if (anyChangeMade) {
-          await refreshLeagueBoard(activeEntry.compId);
-          if (myAutoNotice) {
-            setStatusMessage(myAutoNotice);
-          }
-        }
-      } finally {
-        autoResolveRunningRef.current = false;
-      }
-    }
-
-    enforceMissedPicksForStartedRounds();
-  }, [
-    nowTick,
-    activeEntry?.compId,
-    activeEntry?.createdAt,
-    teams.length,
-    leagueMembers.length,
-    allLeaguePicks.length,
-    dbFixtures.length,
-    loading
-  ]);
+  // NOTE: Auto-picks are handled exclusively server-side by Supabase pg_cron (`lms-auto-picks`).
+  // Client browsers never auto-assign picks or penalize members on load.
 
   // =========================================================================
-  // 2. AUTOMATIC MATCH RESULTS & LIFE DEDUCTION ENGINE (All Leagues + Draw Shield)
+  // AUTOMATIC MATCH RESULTS & LIFE DEDUCTION ENGINE (All Leagues + Draw Shield)
   // =========================================================================
   useEffect(() => {
     if (
@@ -1107,6 +936,11 @@ export default function App() {
     const leagueCreatedMs = activeEntry.createdAt
       ? new Date(activeEntry.createdAt).getTime()
       : 0;
+
+    // Fail-safe: never grade anything if createdAt is missing or invalid
+    if (!leagueCreatedMs || isNaN(leagueCreatedMs)) {
+      return;
+    }
 
     const picksToEvaluate = allLeaguePicks.filter(
       (p) =>
@@ -1142,8 +976,9 @@ export default function App() {
 
           if (!fixture || fixture.status !== 'FINISHED') continue;
 
+          // Fail-safe: never grade fixtures that kicked off before the league existed
           const fixtureKickoffMs = new Date(fixture.kickoff_utc).getTime();
-          if (leagueCreatedMs > 0 && fixtureKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
+          if (!fixtureKickoffMs || isNaN(fixtureKickoffMs) || fixtureKickoffMs <= leagueCreatedMs) {
             continue;
           }
 
@@ -1271,7 +1106,7 @@ export default function App() {
   ]);
 
   // =========================================================================
-  // 3. END-OF-ROUND CHAMPION CELEBRATION POPUP ("Congratulations, You Won!")
+  // END-OF-ROUND CHAMPION CELEBRATION POPUP ("Congratulations, You Won!")
   // =========================================================================
   useEffect(() => {
     if (
@@ -2000,7 +1835,6 @@ export default function App() {
         (myMemberRow && (Number(myMemberRow.lives) <= 0 || myMemberRow.status === 'eliminated')))
   );
 
-  // Warning state: player is alive, current round is open & released, and they haven't picked yet
   const needsTipThisRound = Boolean(
     activeEntry &&
       !loading &&
