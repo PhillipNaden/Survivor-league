@@ -988,6 +988,17 @@ export default function App() {
             fixture.away_score !== null &&
             fixture.away_score !== undefined;
 
+          const hasCompleteResult =
+            hasScores ||
+            Boolean(fixture.winner_short_code) ||
+            Boolean(fixture.is_draw);
+
+          // If the API marked the game FINISHED before sending the score or winner,
+          // wait for the next sync instead of treating it as a loss.
+          if (!hasCompleteResult) {
+            continue;
+          }
+
           const fixtureIsDraw =
             Boolean(fixture.is_draw) ||
             (hasScores && Number(fixture.home_score) === Number(fixture.away_score));
@@ -1422,6 +1433,36 @@ export default function App() {
 
     if (compErr || !comp) {
       return { error: 'Invalid invite code. Check with your league admin.' };
+    }
+
+    // Check if the user is already a member (returning players can always open their league)
+    const { data: existingMember } = await supabase
+      .from('league_members')
+      .select('id')
+      .eq('league_id', comp.id)
+      .eq('user_id', userObj.id)
+      .maybeSingle();
+
+    if (!existingMember) {
+      // Allow anyone to join freely right up until Round 1's first kickoff
+      const startRnd = Number(comp.start_round || 1);
+      const { data: firstFixtures } = await supabase
+        .from('fixtures')
+        .select('kickoff_utc')
+        .eq('sport', comp.sport)
+        .eq('round_number', startRnd)
+        .order('kickoff_utc', { ascending: true })
+        .limit(1);
+
+      const firstKickoffMs = firstFixtures?.[0]?.kickoff_utc
+        ? new Date(firstFixtures[0].kickoff_utc).getTime()
+        : null;
+
+      if (firstKickoffMs && !isNaN(firstKickoffMs) && Date.now() >= firstKickoffMs) {
+        return {
+          error: `Registration is closed — Round 1 for "${comp.name}" has already kicked off.`
+        };
+      }
     }
 
     const shieldsForJoiner =
