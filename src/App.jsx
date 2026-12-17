@@ -991,7 +991,7 @@ export default function App() {
             if (matches.length === 0) continue;
 
             const roundFirstKickoffMs = matches[0].kickoffUTC.getTime();
-            if (leagueCreatedMs > 0 && roundFirstKickoffMs < leagueCreatedMs - 60 * 60 * 1000) {
+            if (leagueCreatedMs > 0 && roundFirstKickoffMs <= leagueCreatedMs) {
               continue;
             }
 
