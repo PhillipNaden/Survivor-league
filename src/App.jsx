@@ -35,7 +35,8 @@ import {
   Check,
   Share2,
   Upload,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Star
 } from 'lucide-react';
 
 const bleLogo = '/sponsors/ble.png';
@@ -72,6 +73,15 @@ function safeRemoveStorage(key) {
   } catch {
     // Ignore
   }
+}
+
+function parseExtraLifeRoundsInput(raw) {
+  if (!raw) return [];
+  const nums = String(raw)
+    .split(/[\s,;]+/)
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= 60);
+  return Array.from(new Set(nums)).sort((a, b) => a - b);
 }
 
 function getSafeTimeZone() {
@@ -193,7 +203,7 @@ function EliminatedFaceIcon({ className = 'w-5 h-5' }) {
   );
 }
 
-// Visual Hearts + Red Crosses (or X-Eyes Face when eliminated)
+// Visual Hearts + Red Crosses (expands dynamically for bonus lives: 3 -> 4 -> 5)
 function LivesDisplay({ remainingLives, totalLives, size = 'sm' }) {
   const safeTotal = Math.max(Number(totalLives || 1), Number(remainingLives || 0), 1);
   const safeRemaining = Math.max(0, Number(remainingLives || 0));
@@ -209,7 +219,7 @@ function LivesDisplay({ remainingLives, totalLives, size = 'sm' }) {
   }
 
   return (
-    <div className="inline-flex items-center gap-1" title={`${safeRemaining} of ${safeTotal} lives left`}>
+    <div className="inline-flex items-center gap-1 flex-wrap justify-center" title={`${safeRemaining} lives left`}>
       {Array.from({ length: safeTotal }).map((_, i) =>
         i < safeRemaining ? (
           <Heart
@@ -317,7 +327,6 @@ function getActiveSeasonInfo(sportCode) {
   };
 }
 
-// Always choose the earliest round whose first kickoff is strictly in the future
 function detectCurrentLeagueRound(sportCode, fixturesList) {
   const nowMs = Date.now();
   const sportFixtures = (fixturesList || []).filter((f) => f.sport === sportCode);
@@ -641,6 +650,8 @@ export default function App() {
   const [formLives, setFormLives] = useState(3);
   const [formGameMode, setFormGameMode] = useState('standard');
   const [formDrawShields, setFormDrawShields] = useState(1);
+  const [formDoubleChances, setFormDoubleChances] = useState(1);
+  const [formExtraLifeRoundsInput, setFormExtraLifeRoundsInput] = useState('');
   const [formLogoFile, setFormLogoFile] = useState(null);
   const [formLogoPreview, setFormLogoPreview] = useState('');
   const [creatingLeague, setCreatingLeague] = useState(false);
@@ -650,6 +661,7 @@ export default function App() {
   const [adminBusy, setAdminBusy] = useState(false);
   const [confirmCloseComp, setConfirmCloseComp] = useState(false);
   const [uploadingLeagueLogo, setUploadingLeagueLogo] = useState(false);
+  const [manageExtraLifeInput, setManageExtraLifeInput] = useState('');
 
   const [leagueMessages, setLeagueMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
@@ -682,7 +694,6 @@ export default function App() {
     setSidebarHovered(false);
   };
 
-  // Upload custom league photo/logo to Supabase Storage bucket `league-logos`
   async function uploadLeagueLogoFile(file, ownerId) {
     if (!file || !ownerId) return null;
     const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
@@ -801,7 +812,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Load quick Tipped / Needs Tip status for each league card in the Lobby
   useEffect(() => {
     if (!session?.user?.id || myLeagues.length === 0) {
       setLobbyTipStatus({});
@@ -914,11 +924,16 @@ export default function App() {
     return nowTick >= matches[0].kickoffUTC.getTime();
   };
 
+  const extraLifeRoundsList = Array.isArray(activeEntry?.extraLifeRounds)
+    ? activeEntry.extraLifeRounds.map(Number)
+    : [];
+  const isCurrentRoundExtraLife = extraLifeRoundsList.includes(Number(currentRound));
+
   // NOTE: Auto-picks are handled exclusively server-side by Supabase pg_cron (`lms-auto-picks`).
   // Client browsers never auto-assign picks or penalize members on load.
 
   // =========================================================================
-  // AUTOMATIC MATCH RESULTS & LIFE DEDUCTION ENGINE (All Leagues + Draw Shield)
+  // AUTOMATIC MATCH RESULTS, DRAW SHIELD & EXTRA LIFE ENGINE
   // =========================================================================
   useEffect(() => {
     if (
@@ -1014,6 +1029,7 @@ export default function App() {
 
           const didTeamWin = !fixtureIsDraw && resolvedWinner === pickedTeam.short_code;
           const isProtectedDraw = fixtureIsDraw && Boolean(pick.draw_shield_used);
+          const isExtraLifeRoundPick = extraLifeRoundsList.includes(Number(pick.round_number));
 
           if (pick.status === 'loss' && isProtectedDraw) {
             const { error: repairErr } = await supabase
@@ -1025,10 +1041,7 @@ export default function App() {
               anyUpdated = true;
               const memberRec = memberLivesMap.get(pick.user_id);
               if (memberRec && pick.life_deducted) {
-                const refundedLives = Math.min(
-                  Number(activeEntry.totalLives || 3),
-                  memberRec.lives + 1
-                );
+                const refundedLives = memberRec.lives + 1;
                 memberRec.lives = refundedLives;
                 await supabase
                   .from('league_members')
@@ -1048,14 +1061,39 @@ export default function App() {
           if (pick.status === 'loss') continue;
 
           if (didTeamWin || isProtectedDraw) {
+            const shouldAwardExtraLife =
+              didTeamWin && isExtraLifeRoundPick && !Boolean(pick.extra_life_awarded);
+
             const { error: winErr } = await supabase
               .from('picks')
-              .update({ status: 'win', life_deducted: false })
+              .update({
+                status: 'win',
+                life_deducted: false,
+                ...(shouldAwardExtraLife ? { extra_life_awarded: true } : {})
+              })
               .eq('id', pick.id);
 
             if (!winErr) {
               anyUpdated = true;
-              if (pick.user_id === session?.user?.id && isProtectedDraw) {
+              if (shouldAwardExtraLife) {
+                const memberRec = memberLivesMap.get(pick.user_id);
+                if (memberRec) {
+                  // Stacks above starting_lives (e.g., 3 -> 4 -> 5)
+                  const boostedLives = memberRec.lives + 1;
+                  memberRec.lives = boostedLives;
+                  await supabase
+                    .from('league_members')
+                    .update({
+                      lives: boostedLives,
+                      status: 'active'
+                    })
+                    .eq('id', memberRec.id);
+
+                  if (pick.user_id === session?.user?.id) {
+                    myOutcomeNotice = `Extra Life Round Bonus! ${pickedTeam.name} won in Round ${pick.round_number} — +1 life earned (${boostedLives} lives now)!`;
+                  }
+                }
+              } else if (pick.user_id === session?.user?.id && isProtectedDraw) {
                 myOutcomeNotice = `Draw Shield activated! ${pickedTeam.name} drew in Round ${pick.round_number} and your life was saved.`;
               }
             }
@@ -1109,6 +1147,7 @@ export default function App() {
     activeEntry?.createdAt,
     activeEntry?.league,
     activeEntry?.totalLives,
+    activeEntry?.extraLifeRounds,
     teams.length,
     leagueMembers.length,
     allLeaguePicks.length,
@@ -1117,7 +1156,7 @@ export default function App() {
   ]);
 
   // =========================================================================
-  // END-OF-ROUND CHAMPION CELEBRATION POPUP ("Congratulations, You Won!")
+  // END-OF-ROUND CHAMPION CELEBRATION POPUP
   // =========================================================================
   useEffect(() => {
     if (
@@ -1166,7 +1205,7 @@ export default function App() {
   ]);
 
   // =========================================================================
-  // LEAGUE MESSAGE BOARD: LOAD & REALTIME SUBSCRIPTION
+  // LEAGUE MESSAGE BOARD
   // =========================================================================
   async function fetchLeagueMessages(leagueId) {
     if (!leagueId) return;
@@ -1252,7 +1291,7 @@ export default function App() {
   };
 
   // =========================================================================
-  // OFFICIAL FIXTURES & RESULTS SYNC (Automatic Background Sync + Scores)
+  // OFFICIAL FIXTURES & RESULTS SYNC
   // =========================================================================
   const syncLiveFixtures = async (sportOverride, teamsOverride, silent = true) => {
     const sportCode = sportOverride || activeEntry?.league || 'EPL';
@@ -1386,7 +1425,6 @@ export default function App() {
     }
   };
 
-  // Background 2-minute live score polling while a league is open
   useEffect(() => {
     if (!activeEntry?.league || !teams.length) return;
     const pollId = setInterval(() => {
@@ -1402,6 +1440,10 @@ export default function App() {
     setStatusMessage('');
     setActiveTab('picks');
     closeMobileSidebar();
+    const extraRounds = Array.isArray(membership.leagues.extra_life_rounds)
+      ? membership.leagues.extra_life_rounds
+      : [];
+    setManageExtraLifeInput(extraRounds.join(', '));
     setActiveEntry({
       league: sportCode,
       season: membership.leagues.season || getActiveSeasonInfo(sportCode).label,
@@ -1412,6 +1454,8 @@ export default function App() {
       memberStatus: membership.status || (Number(membership.lives) <= 0 ? 'eliminated' : 'active'),
       gameMode: membership.leagues.game_mode || 'standard',
       drawShieldsAllowed: Number(membership.leagues.draw_shields_allowed || 0),
+      doubleChancesAllowed: Number(membership.leagues.double_chances_allowed || 0),
+      extraLifeRounds: extraRounds,
       compName: membership.leagues.name,
       logoUrl: membership.leagues.logo_url || null,
       inviteCode: membership.leagues.invite_code,
@@ -1435,7 +1479,6 @@ export default function App() {
       return { error: 'Invalid invite code. Check with your league admin.' };
     }
 
-    // Check if the user is already a member (returning players can always open their league)
     const { data: existingMember } = await supabase
       .from('league_members')
       .select('id')
@@ -1444,7 +1487,6 @@ export default function App() {
       .maybeSingle();
 
     if (!existingMember) {
-      // Allow anyone to join freely right up until Round 1's first kickoff
       const startRnd = Number(comp.start_round || 1);
       const { data: firstFixtures } = await supabase
         .from('fixtures')
@@ -1467,8 +1509,10 @@ export default function App() {
 
     const shieldsForJoiner =
       comp.sport === 'EPL' && comp.game_mode === 'wildcard'
-        ? Number(comp.draw_shields_allowed || 1)
+        ? Number(comp.draw_shields_allowed || 0)
         : 0;
+    const doubleChancesForJoiner =
+      comp.game_mode === 'wildcard' ? Number(comp.double_chances_allowed || 0) : 0;
 
     const { error: joinErr } = await supabase.from('league_members').insert([
       {
@@ -1476,6 +1520,7 @@ export default function App() {
         user_id: userObj.id,
         lives: comp.starting_lives,
         draw_shields_remaining: shieldsForJoiner,
+        double_chances_remaining: doubleChancesForJoiner,
         status: 'active'
       }
     ]);
@@ -1484,6 +1529,8 @@ export default function App() {
       return { error: joinErr.message };
     }
 
+    const extraRounds = Array.isArray(comp.extra_life_rounds) ? comp.extra_life_rounds : [];
+    setManageExtraLifeInput(extraRounds.join(', '));
     safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
     const sportCode = comp.sport || 'NRL';
     return {
@@ -1497,6 +1544,8 @@ export default function App() {
         memberStatus: 'active',
         gameMode: comp.game_mode || 'standard',
         drawShieldsAllowed: shieldsForJoiner,
+        doubleChancesAllowed: doubleChancesForJoiner,
+        extraLifeRounds: extraRounds,
         compName: comp.name,
         logoUrl: comp.logo_url || null,
         inviteCode: comp.invite_code,
@@ -1845,6 +1894,8 @@ export default function App() {
           team_name: p.teams?.name || 'Selected Team',
           status: p.status,
           draw_shield_used: Boolean(p.draw_shield_used),
+          double_chance_used: Boolean(p.double_chance_used),
+          extra_life_awarded: Boolean(p.extra_life_awarded),
           fixture: `Round ${p.round_number}`
         }));
       setPicks(myPicks);
@@ -1885,11 +1936,17 @@ export default function App() {
       !activeRoundPick
   );
 
-  // EPL Wildcard Draw Shield State
-  const isEplWildcardLeague =
-    activeEntry?.league === 'EPL' && activeEntry?.gameMode === 'wildcard';
+  const isWildcardLeague = activeEntry?.gameMode === 'wildcard';
+  const isEplWildcardLeague = activeEntry?.league === 'EPL' && isWildcardLeague;
   const myDrawShieldsRemaining = Number(myMemberRow?.draw_shields_remaining ?? 0);
+  const myDoubleChancesRemaining = Number(myMemberRow?.double_chances_remaining ?? 0);
   const isShieldActiveThisRound = Boolean(activeRoundPick?.draw_shield_used);
+  const isDoubleChanceActiveThisRound = Boolean(activeRoundPick?.double_chance_used);
+  const canUseDoubleChanceThisRound =
+    isWildcardLeague &&
+    Number(currentRound) <= 20 &&
+    (myDoubleChancesRemaining > 0 || isDoubleChanceActiveThisRound);
+
   const canToggleDrawShield =
     isEplWildcardLeague &&
     Boolean(activeRoundPick) &&
@@ -1960,6 +2017,7 @@ export default function App() {
     setPickBusy(true);
     const clearedTeamName = activeRoundPick.team_name;
     const hadDrawShield = Boolean(activeRoundPick.draw_shield_used);
+    const hadDoubleChance = Boolean(activeRoundPick.double_chance_used);
     const roundToClear = Number(currentRound);
 
     try {
@@ -1985,10 +2043,13 @@ export default function App() {
           return;
         }
 
-        if (hadDrawShield && myMemberRow?.id) {
+        if ((hadDrawShield || hadDoubleChance) && myMemberRow?.id) {
+          const memberRefund = {};
+          if (hadDrawShield) memberRefund.draw_shields_remaining = myDrawShieldsRemaining + 1;
+          if (hadDoubleChance) memberRefund.double_chances_remaining = myDoubleChancesRemaining + 1;
           await supabase
             .from('league_members')
-            .update({ draw_shields_remaining: myDrawShieldsRemaining + 1 })
+            .update(memberRefund)
             .eq('id', myMemberRow.id);
         }
 
@@ -2007,7 +2068,6 @@ export default function App() {
     }
   };
 
-  // ONE-CLICK SELECTION: Immediately confirms pick and highlights the team in Gold
   const handleSelectTeam = async (team, fixtureText) => {
     if (pickBusy) return;
     const teamIdStr = String(team.id);
@@ -2032,7 +2092,10 @@ export default function App() {
     }
 
     const usedInRound = teamRoundMap.get(teamIdStr);
-    if (usedInRound !== undefined && usedInRound !== Number(currentRound)) {
+    const isReusingTeam = usedInRound !== undefined && usedInRound !== Number(currentRound);
+    const needsDoubleChance = isReusingTeam;
+
+    if (isReusingTeam && !canUseDoubleChanceThisRound) {
       setStatusMessage(
         `Rule violation: You already selected ${team.name} for Round ${usedInRound} (${getRoundBracketLabel(
           usedInRound
@@ -2044,7 +2107,9 @@ export default function App() {
     setPickBusy(true);
     try {
       const keepShield = Boolean(activeRoundPick?.draw_shield_used);
+      const prevUsedDoubleChance = Boolean(activeRoundPick?.double_chance_used);
       const updated = picks.filter((p) => Number(p.round) !== Number(currentRound));
+
       setPicks([
         ...updated,
         {
@@ -2053,6 +2118,7 @@ export default function App() {
           team_name: team.name,
           status: 'pending',
           draw_shield_used: keepShield,
+          double_chance_used: needsDoubleChance,
           fixture: fixtureText
         }
       ]);
@@ -2065,7 +2131,8 @@ export default function App() {
             round_number: Number(currentRound),
             team_id: team.id,
             status: 'pending',
-            draw_shield_used: keepShield
+            draw_shield_used: keepShield,
+            double_chance_used: needsDoubleChance
           },
           { onConflict: 'league_id,user_id,round_number' }
         );
@@ -2075,13 +2142,27 @@ export default function App() {
           return;
         }
 
+        if (myMemberRow?.id && needsDoubleChance !== prevUsedDoubleChance) {
+          const nextDoubleRemaining = needsDoubleChance
+            ? Math.max(0, myDoubleChancesRemaining - 1)
+            : myDoubleChancesRemaining + 1;
+          await supabase
+            .from('league_members')
+            .update({ double_chances_remaining: nextDoubleRemaining })
+            .eq('id', myMemberRow.id);
+        }
+
         await refreshLeagueBoard(activeEntry.compId);
       }
 
       setStatusMessage(
-        `Pick Confirmed! ${team.name} (${fixtureText}) is locked in for Round ${currentRound} (${getRoundBracketLabel(
-          currentRound
-        )}).`
+        needsDoubleChance
+          ? `Double Chance used! ${team.name} (${fixtureText}) is locked in for Round ${currentRound} (${getRoundBracketLabel(
+              currentRound
+            )}).`
+          : `Pick Confirmed! ${team.name} (${fixtureText}) is locked in for Round ${currentRound} (${getRoundBracketLabel(
+              currentRound
+            )}).`
       );
     } finally {
       setPickBusy(false);
@@ -2089,8 +2170,35 @@ export default function App() {
   };
 
   // =========================================================================
-  // LEAGUE CREATOR ADMIN ACTIONS (Edit Members, Remove Members, Close Comp)
+  // LEAGUE CREATOR ADMIN ACTIONS
   // =========================================================================
+  const handleAdminSaveExtraLifeRounds = async () => {
+    if (!isLeagueCreator || !activeEntry?.compId || adminBusy) return;
+    setAdminBusy(true);
+    const parsed = parseExtraLifeRoundsInput(manageExtraLifeInput);
+    try {
+      const { error } = await supabase
+        .from('leagues')
+        .update({ extra_life_rounds: parsed })
+        .eq('id', activeEntry.compId);
+
+      if (error) {
+        setStatusMessage(`Could not update Extra Life Rounds: ${error.message}`);
+        return;
+      }
+
+      setActiveEntry((prev) => (prev ? { ...prev, extraLifeRounds: parsed } : prev));
+      await fetchUserProfileAndLeagues(session?.user, false);
+      setStatusMessage(
+        parsed.length > 0
+          ? `Extra Life Rounds updated: Round${parsed.length > 1 ? 's' : ''} ${parsed.join(', ')}.`
+          : 'Extra Life Rounds cleared.'
+      );
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
   const handleAdminUpdateMember = async (memberRow, updates) => {
     if (!isLeagueCreator || !activeEntry?.compId || adminBusy) return;
     setAdminBusy(true);
@@ -2245,8 +2353,12 @@ export default function App() {
       const detectedStartRound = detectCurrentLeagueRound(formSport, fixturesForStartDetect);
       const generatedCode = Math.random().toString(36).substring(2, 8).toUpperCase();
       const activeSeasonLabel = getActiveSeasonInfo(formSport).label;
-      const isWildcardEpl = formGameMode === 'wildcard' && formSport === 'EPL';
-      const shieldsCount = isWildcardEpl ? Number(formDrawShields) : 0;
+      const isWildcard = formGameMode === 'wildcard';
+      const shieldsCount = isWildcard && formSport === 'EPL' ? Number(formDrawShields) : 0;
+      const doubleChancesCount = isWildcard ? Number(formDoubleChances) : 0;
+      const extraLifeRounds = isWildcard
+        ? parseExtraLifeRoundsInput(formExtraLifeRoundsInput)
+        : [];
 
       const { data: comp, error: compErr } = await supabase
         .from('leagues')
@@ -2258,8 +2370,10 @@ export default function App() {
             start_round: detectedStartRound,
             invite_code: generatedCode,
             starting_lives: formLives,
-            game_mode: isWildcardEpl ? 'wildcard' : 'standard',
+            game_mode: isWildcard ? 'wildcard' : 'standard',
             draw_shields_allowed: shieldsCount,
+            double_chances_allowed: doubleChancesCount,
+            extra_life_rounds: extraLifeRounds,
             logo_url: uploadedLogoUrl,
             created_by: session.user.id
           }
@@ -2278,6 +2392,7 @@ export default function App() {
           user_id: session.user.id,
           lives: formLives,
           draw_shields_remaining: shieldsCount,
+          double_chances_remaining: doubleChancesCount,
           status: 'active'
         }
       ]);
@@ -2290,6 +2405,7 @@ export default function App() {
       safeSetStorage(LAST_LEAGUE_STORAGE_KEY, comp.id);
       await fetchUserProfileAndLeagues(session.user, false);
 
+      setManageExtraLifeInput(extraLifeRounds.join(', '));
       setActiveTab('picks');
       setActiveEntry({
         league: comp.sport || formSport,
@@ -2301,6 +2417,8 @@ export default function App() {
         memberStatus: 'active',
         gameMode: comp.game_mode || 'standard',
         drawShieldsAllowed: Number(comp.draw_shields_allowed || 0),
+        doubleChancesAllowed: Number(comp.double_chances_allowed || 0),
+        extraLifeRounds: extraLifeRounds,
         compName: comp.name,
         logoUrl: comp.logo_url || uploadedLogoUrl || null,
         inviteCode: comp.invite_code,
@@ -2311,6 +2429,7 @@ export default function App() {
 
       setActiveModal(null);
       setFormCompName('');
+      setFormExtraLifeRoundsInput('');
       setFormLogoFile(null);
       setFormLogoPreview('');
       setStatusMessage(
@@ -2370,7 +2489,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // VIEW 0: PLAYER LOGIN / SIGN UP GATE (Side-by-side on mobile, stacked on desktop)
+  // VIEW 0: PLAYER LOGIN / SIGN UP GATE
   // =========================================================================
   if (!session || authMode === 'reset') {
     const pendingInviteCode = safeGetStorage(PENDING_JOIN_STORAGE_KEY);
@@ -2378,7 +2497,6 @@ export default function App() {
     return (
       <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950 via-slate-950 to-black text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
         <div className="w-full max-w-5xl flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
-          {/* LEFT SPONSOR COLUMN: Side-by-side on mobile, stacked on desktop */}
           <div className="w-full max-w-md lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-3.5 sm:p-4 shadow-xl shrink-0">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5 sm:mb-3">
               Proudly Sponsored By
@@ -2403,7 +2521,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* CENTER LOGIN / SIGN UP CARD */}
           <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-8 shadow-2xl shrink-0">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-3 bg-amber-500/15 rounded-xl text-amber-400 border border-amber-400/30 shadow-[0_0_20px_rgba(251,191,36,0.25)] shrink-0">
@@ -2597,7 +2714,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* RIGHT SPONSOR COLUMN: Side-by-side on mobile, stacked on desktop */}
           <div className="w-full max-w-md lg:w-56 flex flex-col items-center text-center bg-slate-900/75 border border-slate-800/90 rounded-2xl p-3.5 sm:p-4 shadow-xl shrink-0">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400/90 mb-2.5 sm:mb-3">
               Proudly Sponsored By
@@ -2645,7 +2761,6 @@ export default function App() {
         className="hidden md:block fixed top-0 left-0 w-4 h-full z-40 cursor-pointer"
       />
 
-      {/* Tap-outside Backdrop on Mobile */}
       {isSidebarOpen && (
         <div
           onClick={closeMobileSidebar}
@@ -2665,7 +2780,6 @@ export default function App() {
       >
         <div className="p-3.5 flex flex-col h-full justify-between overflow-y-auto">
           <div>
-            {/* Brand Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="p-1.5 bg-amber-500/15 rounded-lg text-amber-400 border border-amber-400/20 shrink-0">
@@ -2708,7 +2822,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Menu Section */}
             <div className="mt-4 space-y-1.5">
               <div
                 className={`text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1.5 ${
@@ -2739,6 +2852,7 @@ export default function App() {
                   setFormError('');
                   setFormLogoFile(null);
                   setFormLogoPreview('');
+                  setFormExtraLifeRoundsInput('');
                   closeMobileSidebar();
                   setActiveModal('create');
                 }}
@@ -2774,6 +2888,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setConfirmCloseComp(false);
+                    setManageExtraLifeInput(extraLifeRoundsList.join(', '));
                     closeMobileSidebar();
                     setActiveModal('manage');
                   }}
@@ -2790,7 +2905,6 @@ export default function App() {
               )}
             </div>
 
-            {/* My Saved Comps */}
             {myLeagues.length > 0 && isSidebarOpen && (
               <div className="mt-4 space-y-1.5 border-t border-slate-800 pt-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1.5 mb-1.5">
@@ -2833,7 +2947,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Active Entry Summary */}
             {activeEntry && isSidebarOpen && (
               <div className="mt-4 space-y-2.5 border-t border-slate-800 pt-3">
                 <div className="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex items-center justify-between gap-2">
@@ -2857,7 +2970,7 @@ export default function App() {
                       {activeRoundPick
                         ? `${activeRoundPick.team_name}${
                             activeRoundPick.draw_shield_used ? ' [Shield]' : ''
-                          }`
+                          }${activeRoundPick.double_chance_used ? ' [2x]' : ''}`
                         : 'None'}
                     </div>
                   </div>
@@ -2901,7 +3014,6 @@ export default function App() {
           sidebarPinned ? 'md:ml-72' : 'md:ml-14'
         }`}
       >
-        {/* Clean Top Header Bar */}
         <header className="w-full flex items-center justify-between gap-2 px-3 sm:px-5 py-3 bg-slate-900/95 border-b border-amber-500/20 backdrop-blur-sm sticky top-0 z-30 shadow-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -2961,6 +3073,7 @@ export default function App() {
                     setFormError('');
                     setFormLogoFile(null);
                     setFormLogoPreview('');
+                    setFormExtraLifeRoundsInput('');
                     setActiveModal('create');
                   }}
                   className="flex items-center justify-center gap-2 p-3 bg-blue-950/60 border border-blue-800/80 hover:bg-blue-900/60 rounded-xl text-xs font-bold text-blue-200 transition"
@@ -3163,6 +3276,8 @@ export default function App() {
                             memberStatus: 'active',
                             gameMode: 'standard',
                             drawShieldsAllowed: 0,
+                            doubleChancesAllowed: 0,
+                            extraLifeRounds: [],
                             logoUrl: null,
                             createdBy: null
                           })
@@ -3185,9 +3300,8 @@ export default function App() {
             </div>
           </div>
         ) : (
-          /* View 2: Tabbed League Workspace ("Pick Teams" | "Standings" | "Message Board") */
+          /* View 2: Tabbed League Workspace */
           <main className="p-3 sm:p-4 md:p-6 max-w-7xl w-full min-w-0 mx-auto space-y-3.5 sm:space-y-4">
-            {/* League Header + Custom League Logo + Copy Invite Link + Countdown + 3-Tab Switcher */}
             <div className="flex flex-col md:flex-row md:items-center justify-between bg-slate-900 border border-slate-800 p-3 sm:px-4 sm:py-3 rounded-xl gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {activeEntry.logoUrl ? (
@@ -3212,7 +3326,12 @@ export default function App() {
                     </span>
                     {isEplWildcardLeague && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300 text-[10px]">
-                        <Shield className="w-2.5 h-2.5" /> Wildcard ({myDrawShieldsRemaining} Shields Left)
+                        <Shield className="w-2.5 h-2.5" /> {myDrawShieldsRemaining} Shields
+                      </span>
+                    )}
+                    {isWildcardLeague && Number(activeEntry.doubleChancesAllowed || 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-950 border border-purple-600/60 text-purple-200 text-[10px]">
+                        <RotateCcw className="w-2.5 h-2.5" /> {myDoubleChancesRemaining} 2nd Chance
                       </span>
                     )}
                     {activeEntry.inviteCode && (
@@ -3241,10 +3360,11 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setConfirmCloseComp(false);
+                          setManageExtraLifeInput(extraLifeRoundsList.join(', '));
                           setActiveModal('manage');
                         }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-600/70 text-purple-200 text-[10px] font-black transition"
-                        title="Edit members, remove members, or close down comp"
+                        title="Edit members, extra life rounds, or close down comp"
                       >
                         <Settings className="w-3 h-3 text-purple-300" />
                         <span>Manage Comp</span>
@@ -3293,7 +3413,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Full-Width 3-Button Grid on Mobile, Inline Pill Bar on Desktop */}
               <div className="grid grid-cols-3 md:flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 w-full md:w-auto">
                 <button
                   type="button"
@@ -3346,7 +3465,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact Unpicked Open Round Reminder Banner on Standings / Board */}
             {needsTipThisRound && activeTab !== 'picks' && (
               <div className="px-3.5 py-2.5 bg-amber-950/60 border border-amber-500/60 rounded-xl text-xs text-amber-100 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -3387,7 +3505,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 1: HEAD-TO-HEAD MATCHUPS (Gold Pick + Blue Shield Outline)
+                TAB 1: HEAD-TO-HEAD MATCHUPS
             =============================================================== */}
             {activeTab === 'picks' && (
               <div
@@ -3397,7 +3515,6 @@ export default function App() {
                     : 'xl:grid-cols-[minmax(0,1fr)_220px]'
                 }`}
               >
-                {/* LEFT-HAND EPL SPONSOR BANNER: lcb.png */}
                 {isEplLeague && (
                   <aside className="w-full xl:w-[200px] shrink-0 xl:sticky xl:top-20 order-2 xl:order-1">
                     <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-xl text-center">
@@ -3417,7 +3534,20 @@ export default function App() {
                 )}
 
                 <div className={`space-y-3.5 min-w-0 ${isEplLeague ? 'order-1 xl:order-2' : ''}`}>
-                  {/* Eliminated Player Lockout Banner */}
+                  {/* Extra Life Round Banner */}
+                  {isCurrentRoundExtraLife && (
+                    <div className="px-4 py-2.5 bg-gradient-to-r from-emerald-950/90 via-amber-950/80 to-emerald-950/90 border border-amber-400/70 rounded-xl flex items-center gap-3 text-amber-100 shadow-lg">
+                      <Star className="w-5 h-5 text-amber-400 fill-amber-400 shrink-0" />
+                      <div className="text-xs sm:text-sm">
+                        <span className="font-black uppercase tracking-wider text-amber-300">
+                          Extra Life Round!
+                        </span>{' '}
+                        Get your pick right in Round {currentRound} to earn{' '}
+                        <strong className="text-emerald-300">+1 Life</strong> (stacks above starting lives).
+                      </div>
+                    </div>
+                  )}
+
                   {isCurrentPlayerEliminated && (
                     <div className="px-4 py-3 bg-rose-950/75 border border-rose-500/70 rounded-xl flex items-center gap-3 text-rose-100 shadow-lg">
                       <EliminatedFaceIcon className="w-7 h-7 shrink-0" />
@@ -3454,7 +3584,6 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {/* EPL Wildcard Draw Shield Toggle */}
                         {isEplWildcardLeague &&
                           activeRoundPick &&
                           !isCurrentRoundLocked &&
@@ -3497,7 +3626,6 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Prev + Direct Round Dropdown (shows [Shield] when active) + Next */}
                       <div className="flex items-center gap-1.5 w-full sm:w-auto">
                         <button
                           type="button"
@@ -3522,13 +3650,15 @@ export default function App() {
                         >
                           {dropdownRounds.map((rNum) => {
                             const roundPick = picks.find((p) => Number(p.round) === rNum);
+                            const isExtra = extraLifeRoundsList.includes(rNum);
                             return (
                               <option key={rNum} value={rNum} className="bg-slate-900 text-white">
                                 R{rNum} ({getRoundBracketLabel(rNum, true)})
+                                {isExtra ? ' [+1 Life]' : ''}
                                 {roundPick
                                   ? ` • ${roundPick.team_name}${
                                       roundPick.draw_shield_used ? ' [Shield]' : ''
-                                    }`
+                                    }${roundPick.double_chance_used ? ' [2x]' : ''}`
                                   : ''}
                               </option>
                             );
@@ -3549,7 +3679,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Loading Skeleton vs. Matchup Cards vs. Not Released Notice */}
                   {loading && roundMatches.length === 0 ? (
                     <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center">
                       <RefreshCw className="w-6 h-6 text-blue-400 animate-spin mx-auto mb-2" />
@@ -3605,17 +3734,20 @@ export default function App() {
                         const homeSelectedHere = homeUsedRound === Number(currentRound);
                         const homeUsedElsewhere =
                           homeUsedRound !== undefined && !homeSelectedHere;
+                        const homeCanDoubleChance = homeUsedElsewhere && canUseDoubleChanceThisRound;
 
                         const awayUsedRound = teamRoundMap.get(String(away.id));
                         const awaySelectedHere = awayUsedRound === Number(currentRound);
                         const awayUsedElsewhere =
                           awayUsedRound !== undefined && !awaySelectedHere;
+                        const awayCanDoubleChance = awayUsedElsewhere && canUseDoubleChanceThisRound;
 
                         const gameStarted = nowTick >= kickoffUTC.getTime();
                         const roundLocked = isCurrentRoundLocked || gameStarted;
 
                         const pickStatus = activeRoundPick?.status;
                         const hasDrawShieldHere = Boolean(activeRoundPick?.draw_shield_used);
+                        const hasDoubleChanceHere = Boolean(activeRoundPick?.double_chance_used);
 
                         const homePickWon =
                           homeSelectedHere &&
@@ -3641,15 +3773,16 @@ export default function App() {
                         const cardLost = homePickLost || awayPickLost;
                         const cardSelected = homeSelectedHere || awaySelectedHere;
                         const cardShieldActive = cardSelected && hasDrawShieldHere;
+                        const cardDoubleChanceActive = cardSelected && hasDoubleChanceHere;
 
                         const homeDisabled =
                           pickBusy ||
-                          homeUsedElsewhere ||
+                          (homeUsedElsewhere && !homeCanDoubleChance) ||
                           roundLocked ||
                           isCurrentPlayerEliminated;
                         const awayDisabled =
                           pickBusy ||
-                          awayUsedElsewhere ||
+                          (awayUsedElsewhere && !awayCanDoubleChance) ||
                           roundLocked ||
                           isCurrentPlayerEliminated;
 
@@ -3672,13 +3805,15 @@ export default function App() {
                                 ? 'border-rose-500 ring-1 ring-rose-500/50 shadow-lg'
                                 : cardShieldActive
                                 ? 'border-sky-400 ring-2 ring-sky-400/75 shadow-[0_0_20px_rgba(56,189,248,0.3)]'
+                                : cardDoubleChanceActive
+                                ? 'border-purple-400 ring-2 ring-purple-400/75 shadow-[0_0_20px_rgba(192,132,252,0.3)]'
                                 : cardSelected
                                 ? 'border-amber-400 ring-1 ring-amber-400/60 shadow-lg'
                                 : 'border-slate-800'
                             }`}
                           >
                             <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch">
-                              {/* HOME TEAM BUTTON (LEFT) */}
+                              {/* HOME TEAM BUTTON */}
                               <button
                                 type="button"
                                 disabled={homeDisabled}
@@ -3692,8 +3827,10 @@ export default function App() {
                                     ? 'bg-rose-950/90 text-white'
                                     : homeSelectedHere
                                     ? 'bg-amber-950/85 text-white'
-                                    : homeUsedElsewhere
+                                    : homeUsedElsewhere && !homeCanDoubleChance
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
+                                    : homeCanDoubleChance
+                                    ? 'bg-purple-950/35 hover:bg-purple-900/45'
                                     : roundLocked || isCurrentPlayerEliminated
                                     ? 'opacity-65 cursor-not-allowed'
                                     : 'hover:bg-slate-800/80 active:bg-slate-800'
@@ -3752,7 +3889,11 @@ export default function App() {
                                       </span>
                                     ) : homeSelectedHere ? (
                                       <span className="text-amber-300 font-black uppercase">
-                                        {roundLocked ? 'Locked In' : 'Pick Confirmed ✓'}
+                                        {roundLocked ? 'Locked In' : hasDoubleChanceHere ? '2nd Chance ✓' : 'Pick Confirmed ✓'}
+                                      </span>
+                                    ) : homeCanDoubleChance ? (
+                                      <span className="text-purple-300 font-bold">
+                                        Use 2nd Chance (R{homeUsedRound})
                                       </span>
                                     ) : homeUsedElsewhere ? (
                                       <span className="text-amber-500/80">
@@ -3765,7 +3906,7 @@ export default function App() {
                                 </div>
                               </button>
 
-                              {/* CENTER "V" / SCORE DIVIDER */}
+                              {/* CENTER DIVIDER */}
                               <div className="flex flex-col items-center justify-center px-1.5 sm:px-2 bg-slate-950/50 border-x border-slate-800/70">
                                 {isFinished && hasScore ? (
                                   <span className="text-[11px] font-black text-white whitespace-nowrap">
@@ -3778,7 +3919,7 @@ export default function App() {
                                 )}
                               </div>
 
-                              {/* AWAY TEAM BUTTON (RIGHT) */}
+                              {/* AWAY TEAM BUTTON */}
                               <button
                                 type="button"
                                 disabled={awayDisabled}
@@ -3792,8 +3933,10 @@ export default function App() {
                                     ? 'bg-rose-950/90 text-white'
                                     : awaySelectedHere
                                     ? 'bg-amber-950/85 text-white'
-                                    : awayUsedElsewhere
+                                    : awayUsedElsewhere && !awayCanDoubleChance
                                     ? 'bg-slate-950/40 opacity-40 cursor-not-allowed'
+                                    : awayCanDoubleChance
+                                    ? 'bg-purple-950/35 hover:bg-purple-900/45'
                                     : roundLocked || isCurrentPlayerEliminated
                                     ? 'opacity-65 cursor-not-allowed'
                                     : 'hover:bg-slate-800/80 active:bg-slate-800'
@@ -3837,7 +3980,11 @@ export default function App() {
                                       </span>
                                     ) : awaySelectedHere ? (
                                       <span className="text-amber-300 font-black uppercase">
-                                        {roundLocked ? 'Locked In' : 'Pick Confirmed ✓'}
+                                        {roundLocked ? 'Locked In' : hasDoubleChanceHere ? '2nd Chance ✓' : 'Pick Confirmed ✓'}
+                                      </span>
+                                    ) : awayCanDoubleChance ? (
+                                      <span className="text-purple-300 font-bold">
+                                        Use 2nd Chance (R{awayUsedRound})
                                       </span>
                                     ) : awayUsedElsewhere ? (
                                       <span className="text-amber-500/80">
@@ -3866,7 +4013,6 @@ export default function App() {
                               </button>
                             </div>
 
-                            {/* Bottom Footer Bar: Local Date & Time OR Final Score & Winner */}
                             <div
                               className={`px-3 py-1.5 border-t flex items-center justify-center gap-1.5 text-[11px] ${
                                 cardWon
@@ -3875,6 +4021,8 @@ export default function App() {
                                   ? 'bg-rose-950/95 border-rose-700/70 text-rose-200 font-bold'
                                   : cardShieldActive
                                   ? 'bg-amber-950/95 border-sky-400/70 text-amber-200 font-bold'
+                                  : cardDoubleChanceActive
+                                  ? 'bg-purple-950/95 border-purple-400/70 text-purple-200 font-bold'
                                   : cardSelected
                                   ? 'bg-amber-950/95 border-amber-500/60 text-amber-200 font-bold'
                                   : 'bg-slate-950/80 border-slate-800/80 text-slate-400'
@@ -3888,6 +4036,7 @@ export default function App() {
                               <span>
                                 {isFinished ? finishedFooterText : localGameTime}
                                 {cardShieldActive && !isFinished ? ' • Draw Shield Active' : ''}
+                                {cardDoubleChanceActive && !isFinished ? ' • Double Chance' : ''}
                               </span>
                             </div>
                           </div>
@@ -3896,7 +4045,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Bye Club Notice */}
                   {roundByeTeam && (
                     <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                       <div className="flex items-center gap-2">
@@ -3919,7 +4067,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* RIGHT-HAND SPONSOR BANNER: smi.png (Clickable link to Blendsmiths) */}
                 <aside
                   className={`w-full xl:w-[220px] shrink-0 xl:sticky xl:top-20 ${
                     isEplLeague ? 'order-3' : ''
@@ -3953,7 +4100,7 @@ export default function App() {
             )}
 
             {/* ===============================================================
-                TAB 2: STANDINGS (~25% narrower max-w-4xl, clean green/red fill, mobile polish)
+                TAB 2: STANDINGS
             =============================================================== */}
             {activeTab === 'standings' && (
               <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl max-w-4xl w-full min-w-0 mx-auto">
@@ -3987,6 +4134,7 @@ export default function App() {
                           </th>
                           {horizontalRounds.map((rNum) => {
                             const actual = getActualLeagueRound(rNum);
+                            const isExtra = extraLifeRoundsList.includes(rNum);
                             return (
                               <th
                                 key={rNum}
@@ -3995,7 +4143,7 @@ export default function App() {
                                   setActiveTab('picks');
                                   setStatusMessage('');
                                 }}
-                                title={`Jump to Round ${rNum} (${getRoundBracketLabel(rNum)})`}
+                                title={`Jump to Round ${rNum} (${getRoundBracketLabel(rNum)})${isExtra ? ' — Extra Life Round' : ''}`}
                                 className={`py-2 px-2 text-center min-w-[78px] sm:min-w-[90px] cursor-pointer transition hover:text-white ${
                                   rNum === Number(currentRound)
                                     ? 'text-blue-400 bg-blue-950/30 border-b-2 border-blue-500'
@@ -4003,7 +4151,12 @@ export default function App() {
                                 }`}
                               >
                                 <div className="flex flex-col items-center justify-center">
-                                  <span>R{rNum}</span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    R{rNum}
+                                    {isExtra && (
+                                      <span className="text-[9px] text-amber-400 font-black">+1♥</span>
+                                    )}
+                                  </span>
                                   <span className="text-[9px] font-normal text-slate-500">
                                     ({activeEntry.league === 'EPL' ? `MW ${actual}` : `Rd ${actual}`})
                                   </span>
@@ -4053,7 +4206,7 @@ export default function App() {
                                 <div className="inline-flex flex-col items-center gap-0.5">
                                   <LivesDisplay
                                     remainingLives={isEliminated ? 0 : member.lives}
-                                    totalLives={activeEntry.totalLives}
+                                    totalLives={Math.max(activeEntry.totalLives, Number(member.lives || 0))}
                                     size="xs"
                                   />
                                   {isEliminated && (
@@ -4128,6 +4281,16 @@ export default function App() {
                                         </span>
                                         {pick.draw_shield_used && (
                                           <Shield className="w-3 h-3 text-sky-300 shrink-0" />
+                                        )}
+                                        {pick.double_chance_used && (
+                                          <span className="text-[9px] font-black text-purple-300">
+                                            2x
+                                          </span>
+                                        )}
+                                        {pick.extra_life_awarded && (
+                                          <span className="text-[9px] font-black text-amber-300">
+                                            +1♥
+                                          </span>
                                         )}
                                         {pick.status === 'auto_pick' && (
                                           <span className="text-[9px] uppercase text-amber-400">
@@ -4259,7 +4422,7 @@ export default function App() {
         )}
       </div>
 
-      {/* CHAMPION CELEBRATION MODAL ("Congratulations, You Won!" at End of Round) */}
+      {/* CHAMPION CELEBRATION MODAL */}
       {championPopupLeague && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="relative max-w-md w-full bg-gradient-to-b from-amber-950/90 via-slate-900 to-slate-950 border-2 border-amber-400 rounded-3xl p-6 sm:p-8 text-center shadow-[0_0_60px_rgba(251,191,36,0.45)] overflow-hidden">
@@ -4291,7 +4454,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: MANAGE LEAGUE & MEMBERS (League Creator Only) */}
+      {/* MODAL: MANAGE LEAGUE & MEMBERS */}
       {activeModal === 'manage' && isLeagueCreator && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full max-h-[88dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl relative">
@@ -4314,12 +4477,38 @@ export default function App() {
                   Manage {activeEntry.compName}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Update league logo, edit player lives, remove players, or close down comp
+                  Update logo, extra life rounds, player lives, or close down comp
                 </p>
               </div>
             </div>
 
-            {/* Custom League Logo Uploader / Updater */}
+            {/* Extra Life Rounds Editor */}
+            {isWildcardLeague && (
+              <div className="mb-4 p-3 rounded-xl bg-slate-950 border border-amber-800/60 space-y-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                  <span>Extra Life Rounds (+1 Life on Win)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g. 5, 12"
+                    value={manageExtraLifeInput}
+                    onChange={(e) => setManageExtraLifeInput(e.target.value)}
+                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={adminBusy}
+                    onClick={handleAdminSaveExtraLifeRounds}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shrink-0 transition"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="mb-4 p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {activeEntry.logoUrl ? (
@@ -4356,7 +4545,6 @@ export default function App() {
               </label>
             </div>
 
-            {/* Shareable Invite Link Box */}
             {activeEntry.inviteCode && (
               <div className="mb-4 p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -4389,7 +4577,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Members Management List */}
             <div className="space-y-2.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 League Members ({leagueMembers.length})
@@ -4428,7 +4615,7 @@ export default function App() {
                       <div className="mt-1 flex items-center gap-2">
                         <LivesDisplay
                           remainingLives={isElim ? 0 : member.lives}
-                          totalLives={activeEntry.totalLives}
+                          totalLives={Math.max(activeEntry.totalLives, Number(member.lives || 0))}
                           size="xs"
                         />
                         {isEplWildcardLeague && (
@@ -4503,7 +4690,6 @@ export default function App() {
               })}
             </div>
 
-            {/* Danger Zone: Close Down Comp */}
             <div className="mt-6 pt-4 border-t border-slate-800">
               <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-900/60 space-y-2.5">
                 <div className="text-xs font-black uppercase tracking-wider text-rose-300">
@@ -4549,7 +4735,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: HOW TO PLAY & MAKING PICKS GUIDE */}
+      {/* MODAL: HOW TO PLAY */}
       {activeModal === 'howto' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[88dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl relative">
@@ -4582,13 +4768,13 @@ export default function App() {
                 </div>
                 <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
                   <li>
-                    <strong className="text-white">One-Click Selection:</strong> Tap a club to lock in your pick immediately—your selected club highlights in <span className="text-amber-300 font-bold">gold</span> (<span className="text-amber-300 font-bold">Pick Confirmed ✓</span>).
+                    <strong className="text-white">One-Click Selection:</strong> Tap a club to lock in your pick immediately—your selected club highlights in <span className="text-amber-300 font-bold">gold</span>.
                   </li>
                   <li>
-                    <strong className="text-white">Never Repeat a Team (Until Pool Resets):</strong> Once you use a club, that club is burned until you have used every team in the league—at which point the pool resets for a fresh cycle.
+                    <strong className="text-white">Never Repeat a Team (Until Pool Resets):</strong> Once you use a club, it is burned until you have used every team in the league—unless you have a Wildcard <strong className="text-purple-300">Double Chance</strong>.
                   </li>
                   <li>
-                    <strong className="text-white">Lives & Elimination:</strong> Everyone starts with 1, 2, or 3 red hearts. Correct picks highlight <span className="text-emerald-300 font-bold">green</span>; if your tipped team loses or draws, your pick highlights <span className="text-rose-300 font-bold">red</span> and 1 heart turns into a red cross (<span className="text-rose-400 font-bold">✕</span>). Once all lives are lost, you are eliminated and cannot tip further teams.
+                    <strong className="text-white">Lives & Elimination:</strong> Everyone starts with 1, 2, or 3 red hearts. Correct picks turn <span className="text-emerald-300 font-bold">green</span>; losses/unprotected draws turn <span className="text-rose-300 font-bold">red</span> and deduct 1 heart.
                   </li>
                 </ul>
               </div>
@@ -4596,29 +4782,17 @@ export default function App() {
               <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-sky-400">
                   <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>2. Standard vs. Wildcard League (EPL Draw Shield)</span>
+                  <span>2. Wildcard League Features</span>
                 </div>
                 <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
                   <li>
-                    <strong className="text-white">Standard League:</strong> Classic Last Man Standing rules across NRL, AFL, or EPL.
+                    <strong className="text-white">Double Chance (R1–R20):</strong> Pick one previously used team a second time within the first 20 rounds.
                   </li>
                   <li>
-                    <strong className="text-white">Wildcard League (EPL Only):</strong> League creators can grant every player <strong className="text-sky-300">1, 2, or 3 Draw Shields</strong>. Before an EPL round kicks off, tap <strong className="text-sky-300">Draw Shield</strong> on your pick—your gold pick will show a <strong className="text-sky-300">blue shield outline</strong> and <strong className="text-sky-300">[Shield]</strong> in the round dropdown. If your team draws, you keep your life.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-2.5">
-                <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-emerald-400">
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span>3. Kickoff Locks & Automatic Missed Tip Protection</span>
-                </div>
-                <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pl-4">
-                  <li>
-                    <strong className="text-white">Tips Stay Secret Until Kickoff:</strong> Other players see <span className="text-amber-300 font-semibold">Tipped</span> with a padlock until the round&apos;s first game starts.
+                    <strong className="text-white">Extra Life Rounds:</strong> Winning a pick on a designated Extra Life Round grants <strong className="text-emerald-300">+1 Life</strong> (stacks above starting lives: 3 → 4 → 5).
                   </li>
                   <li>
-                    <strong className="text-white">Server-Side Auto-Assignment:</strong> If you forget to enter a tip before the first game kicks off, the server automatically assigns a random available club you haven&apos;t used yet (<span className="text-amber-300 font-semibold">AUTO</span>)—even if nobody logs in that week.
+                    <strong className="text-white">Draw Shields (EPL Only):</strong> Protect your life if your EPL team draws.
                   </li>
                 </ul>
               </div>
@@ -4635,7 +4809,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: CREATE COMPETITION (With Custom League Logo Photo Upload) */}
+      {/* MODAL: CREATE COMPETITION */}
       {activeModal === 'create' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative">
@@ -4679,7 +4853,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Optional League Photo / Logo Upload */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
                   League Photo / Logo (Optional)
@@ -4738,12 +4911,7 @@ export default function App() {
                     <button
                       type="button"
                       key={sport}
-                      onClick={() => {
-                        setFormSport(sport);
-                        if (sport !== 'EPL') {
-                          setFormGameMode('standard');
-                        }
-                      }}
+                      onClick={() => setFormSport(sport)}
                       className={`p-2.5 rounded-xl font-bold text-xs border transition flex items-center justify-center gap-1.5 ${
                         formSport === sport
                           ? 'bg-blue-600 border-blue-500 text-white shadow'
@@ -4777,12 +4945,9 @@ export default function App() {
 
                   <button
                     type="button"
-                    disabled={formSport !== 'EPL'}
                     onClick={() => setFormGameMode('wildcard')}
                     className={`p-2.5 rounded-xl font-bold text-xs border transition text-left ${
-                      formSport !== 'EPL'
-                        ? 'bg-slate-950/40 border-slate-800/60 text-slate-600 cursor-not-allowed'
-                        : formGameMode === 'wildcard'
+                      formGameMode === 'wildcard'
                         ? 'bg-sky-600 border-sky-400 text-white'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                     }`}
@@ -4792,37 +4957,85 @@ export default function App() {
                       <span>Wildcard League</span>
                     </div>
                     <div className="text-[10px] font-normal opacity-80">
-                      {formSport === 'EPL' ? 'EPL Draw Shields' : 'EPL Only'}
+                      Double Chance & Bonus Lives
                     </div>
                   </button>
                 </div>
               </div>
 
-              {formSport === 'EPL' && formGameMode === 'wildcard' && (
-                <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-800/60 space-y-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>EPL Draw Shield Wildcards</span>
-                  </label>
-                  <p className="text-[11px] text-slate-400">
-                    Choose how many rounds each player can protect against a draw:
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[1, 2, 3].map((shieldNum) => (
-                      <button
-                        type="button"
-                        key={shieldNum}
-                        onClick={() => setFormDrawShields(shieldNum)}
-                        className={`p-2 rounded-lg font-bold text-xs border transition ${
-                          formDrawShields === shieldNum
-                            ? 'bg-sky-600 border-sky-400 text-white'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {shieldNum} {shieldNum === 1 ? 'Round' : 'Rounds'}
-                      </button>
-                    ))}
+              {/* Wildcard League Options */}
+              {formGameMode === 'wildcard' && (
+                <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-800/60 space-y-3.5">
+                  {/* Double Chance (R1-R20) */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Double Chance (Rounds 1–20)</span>
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                      Allow players to pick one already-used team twice in the first 20 rounds:
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[0, 1].map((dc) => (
+                        <button
+                          type="button"
+                          key={dc}
+                          onClick={() => setFormDoubleChances(dc)}
+                          className={`p-2 rounded-lg font-bold text-xs border transition ${
+                            formDoubleChances === dc
+                              ? 'bg-purple-600 border-purple-400 text-white'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {dc === 0 ? 'Off' : '1 Double Chance'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  {/* Extra Life Rounds */}
+                  <div className="space-y-1.5 pt-2 border-t border-sky-800/40">
+                    <label className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                      <span>Extra Life Rounds (+1 Life on Win)</span>
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                      Enter comp round numbers separated by commas (e.g. <strong>5, 12</strong>):
+                    </p>
+                    <input
+                      type="text"
+                      placeholder="e.g. 5, 12 (leave blank for none)"
+                      value={formExtraLifeRoundsInput}
+                      onChange={(e) => setFormExtraLifeRoundsInput(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+
+                  {/* EPL Draw Shields */}
+                  {formSport === 'EPL' && (
+                    <div className="space-y-1.5 pt-2 border-t border-sky-800/40">
+                      <label className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5" />
+                        <span>EPL Draw Shield Wildcards</span>
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[0, 1, 2, 3].map((shieldNum) => (
+                          <button
+                            type="button"
+                            key={shieldNum}
+                            onClick={() => setFormDrawShields(shieldNum)}
+                            className={`p-2 rounded-lg font-bold text-xs border transition ${
+                              formDrawShields === shieldNum
+                                ? 'bg-sky-600 border-sky-400 text-white'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {shieldNum === 0 ? 'Off' : `${shieldNum}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
